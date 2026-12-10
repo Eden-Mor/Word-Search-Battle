@@ -15,8 +15,26 @@ namespace WordSearchBattleShared.API
 {
     public class GameClient : MonoBehaviour
     {
+        //The server keeps our seat this long after the connection drops.
+        private const float RejoinSeconds = 30f;
+        //How long one rejoin attempt may take to connect, and the pause between attempts.
+        private const float RejoinAttemptTimeoutSeconds = 5f;
+        private const float RejoinRetryDelaySeconds = 2f;
+
         private WebSocket socket;
         private JoinRequestInfo playerJoinInfo;
+        private bool local;
+
+        //Set once the server gave us a seat. The token lets us take it back if the connection drops.
+        private bool hasSeat;
+        private string rejoinToken;
+        //Set by Disconnect: the coming close is on purpose, so we do not try to rejoin.
+        private bool leaving;
+
+        private Coroutine reconnecting;
+        private bool attemptClosed;
+        private bool attemptRefused;
+        private ReconnectBanner reconnectBanner;
 
         public Action<GameStartItem> OnGameStart;
         public Action<PlayerJoinedInfo> OnPlayerJoined;
@@ -24,6 +42,7 @@ namespace WordSearchBattleShared.API
         public Action<ColorPickerItem> OnColorPicked; 
         public Action<PlayerInfo> OnPlayerLeft;
         public Action<PlayerListItem> OnPlayerList;
+        public Action<PlayerConnectionItem> OnPlayerConnection;
         public Action<GameEndingItem> OnGameEnding;
         public Action<EndData> OnGameComplete;
         public PlayerInfo PlayerDetails = new();
@@ -32,6 +51,8 @@ namespace WordSearchBattleShared.API
         private GameDataObject _gameDataObject;
 
 
+        //The scene shows Room Setup on open and Server Select on close. Neither is raised while we rejoin:
+        //a rejoin keeps the current screen, and only giving up on it raises OnSocketClose.
         public UnityEvent OnSocketOpen = new();
         public UnityEvent OnSocketClose = new();
 
@@ -76,8 +97,9 @@ namespace WordSearchBattleShared.API
             try
             {
                 Disconnect();
-                SetUpSocket(local);
-                SendJoinRequest();
+                this.local = local;
+                OpenSocket(rejoin: false);
+                SendJoinRequest(playerJoinInfo);
             }
             catch (Exception ex)
             {
@@ -85,12 +107,19 @@ namespace WordSearchBattleShared.API
             }
         }
 
-        private void SetUpSocket(bool local)
+        private void OpenSocket(bool rejoin)
         {
-            socket = new($"wss://{(local ? Constants.LOCAL_SERVER_URI : Constants.SERVER_URI)}/ws");
+            leaving = false;
 
-            socket.OnMessage += (e) =>
+            //Events from a socket we already replaced are ignored.
+            var ws = new WebSocket($"wss://{(local ? Constants.LOCAL_SERVER_URI : Constants.SERVER_URI)}/ws");
+            socket = ws;
+
+            ws.OnMessage += (e) =>
             {
+                if (ws != socket)
+                    return;
+
                 try
                 {
                     var message = System.Text.Encoding.UTF8.GetString(e);
@@ -103,8 +132,11 @@ namespace WordSearchBattleShared.API
                 }
             };
 
-            socket.OnOpen += () =>
+            ws.OnOpen += () =>
             {
+                if (ws != socket || rejoin)
+                    return;
+
                 try
                 {
                     OnSocketOpen?.Invoke();
@@ -115,11 +147,14 @@ namespace WordSearchBattleShared.API
                 } 
             };
 
-            socket.OnClose += (closeCode) =>
+            ws.OnClose += (closeCode) =>
             {
+                if (ws != socket)
+                    return;
+
                 try
                 {
-                    OnSocketClose?.Invoke();
+                    SocketClosed(closeCode);
                 }
                 catch (Exception ex)
                 {
@@ -127,14 +162,158 @@ namespace WordSearchBattleShared.API
                 }
             };
 
-            socket.Connect();
+            ws.Connect();
         }
 
+        private void SocketClosed(WebSocketCloseCode closeCode)
+        {
+            //A rejoin attempt failed; the rejoin loop decides what comes next.
+            if (reconnecting != null)
+            {
+                attemptClosed = true;
+                return;
+            }
+
+            //Lost the connection while in a room: the server keeps our seat for a while, so try to take it back.
+            if (hasSeat && !leaving)
+            {
+                Debug.LogWarning($"Connection lost ({closeCode}), trying to rejoin room {PlayerDetails.RoomCode}.");
+                reconnecting = StartCoroutine(Rejoin());
+                return;
+            }
+
+            hasSeat = false;
+            leaving = false;
+            OnSocketClose?.Invoke();
+        }
+
+        private IEnumerator Rejoin()
+        {
+            var deadline = Time.realtimeSinceStartup + RejoinSeconds;
+            GetReconnectBanner().Show(deadline);
+
+            while (Time.realtimeSinceStartup < deadline)
+            {
+                attemptClosed = false;
+                attemptRefused = false;
+
+                try
+                {
+                    OpenSocket(rejoin: true);
+                    SendJoinRequest(new JoinRequestInfo
+                    {
+                        RoomCode = PlayerDetails.RoomCode,
+                        PlayerName = PlayerDetails.PlayerName,
+                        PlayerId = PlayerDetails.PlayerId,
+                        RejoinToken = rejoinToken,
+                    });
+                }
+                catch (Exception ex)
+                {
+                    Debug.LogWarning($"Rejoin attempt failed: {ex.Message}");
+                    attemptClosed = true;
+                }
+
+                //Success (our details arrive) stops this coroutine from ReceivedPlayerDetails.
+                //Once connected we wait for the server's answer rather than drop a socket it may have given our seat to.
+                var attemptEnd = Time.realtimeSinceStartup + RejoinAttemptTimeoutSeconds;
+                yield return new WaitUntil(() => attemptClosed || attemptRefused ||
+                                                 Time.realtimeSinceStartup >= deadline ||
+                                                 (Time.realtimeSinceStartup >= attemptEnd && socket?.State != WebSocketState.Open));
+
+                //The room or our seat is gone: no point trying again.
+                if (attemptRefused)
+                    break;
+
+                AbandonSocket();
+
+                var retryAt = Mathf.Min(deadline, Time.realtimeSinceStartup + RejoinRetryDelaySeconds);
+                yield return new WaitUntil(() => Time.realtimeSinceStartup >= retryAt);
+            }
+
+            Debug.LogWarning($"Could not rejoin room {PlayerDetails.RoomCode}.");
+            AbandonSocket();
+            reconnecting = null;
+            reconnectBanner.Hide();
+            hasSeat = false;
+            OnSocketClose?.Invoke();
+        }
+
+        private void RejoinSucceeded()
+        {
+            Debug.Log($"Rejoined room {PlayerDetails.RoomCode}.");
+            StopReconnecting();
+        }
+
+        //Returns whether a rejoin was running.
+        private bool StopReconnecting()
+        {
+            if (reconnectBanner != null)
+                reconnectBanner.Hide();
+
+            if (reconnecting == null)
+                return false;
+
+            StopCoroutine(reconnecting);
+            reconnecting = null;
+            return true;
+        }
+
+        //Drops the current socket without raising its close event.
+        private void AbandonSocket()
+        {
+            var ws = socket;
+            socket = null;
+
+            try
+            {
+                if (ws != null && (ws.State == WebSocketState.Open || ws.State == WebSocketState.Connecting))
+                    ws.Close();
+            }
+            catch (Exception ex)
+            {
+                Debug.LogWarning($"Could not close socket: {ex.Message}");
+            }
+        }
+
+        private ReconnectBanner GetReconnectBanner()
+        {
+            if (reconnectBanner == null)
+                reconnectBanner = ReconnectBanner.Create();
+
+            return reconnectBanner;
+        }
+
+        //Leaving on purpose (the Leave buttons, quitting, a server error): the server frees our seat at once.
         public void Disconnect()
+        {
+            hasSeat = false;
+
+            //An unanswered rejoin attempt may be still connecting (and so never raise a close event), so go to Server Select now.
+            //Its first message must stay the join request, so no Leave message: the normal close tells the server we left.
+            if (StopReconnecting())
+            {
+                AbandonSocket();
+                OnSocketClose?.Invoke();
+                return;
+            }
+
+            var ws = socket;
+            if (ws != null && (ws.State == WebSocketState.Open || ws.State == WebSocketState.Connecting))
+            {
+                leaving = true;
+                LeaveAndClose(ws);
+            }
+        }
+
+        private async void LeaveAndClose(WebSocket ws)
         {
             try
             {
-                socket?.Close();
+                if (ws.State == WebSocketState.Open)
+                    await ws.Send(Encoding.UTF8.GetBytes(JsonUtility.ToJson(new SessionData { DataType = SocketDataType.Leave })));
+
+                await ws.Close();
             }
             catch (Exception ex)
             {
@@ -144,25 +323,41 @@ namespace WordSearchBattleShared.API
 
         private IEnumerator SendData(string dataString)
         {
-            if (socket.State == WebSocketState.Connecting)
-                yield return new WaitUntil(() => socket.State != WebSocketState.Connecting);
-            
+            var ws = socket;
+            if (ws == null)
+                yield break;
 
-            if (socket.State != WebSocketState.Open)
+            if (ws.State == WebSocketState.Connecting)
+                yield return new WaitUntil(() => ws.State != WebSocketState.Connecting);
+
+            //The close event handles a socket that never opened or dropped.
+            if (ws.State != WebSocketState.Open)
             {
-                Disconnect();
+                Debug.LogWarning("Not connected, message not sent.");
                 yield break;
             }
 
             try
             {
                 byte[] data = Encoding.UTF8.GetBytes(dataString);
-                socket.Send(data); //may use async to do an "On complete"
+                ws.Send(data); //may use async to do an "On complete"
             }
             catch (Exception ex)
             {
                 Debug.LogError($"Send data error: {ex.Message}");
             }
+        }
+
+        //While rejoining, the join request must be the first message on the socket, and the server would drop the rest anyway.
+        private void SendGameData(string dataString)
+        {
+            if (reconnecting != null)
+            {
+                Debug.LogWarning("Rejoining the room, message not sent.");
+                return;
+            }
+
+            StartCoroutine(SendData(dataString));
         }
 
         private void ReadSocketData(string data)
@@ -180,9 +375,9 @@ namespace WordSearchBattleShared.API
             }
         }
 
-        private void SendJoinRequest()
+        private void SendJoinRequest(JoinRequestInfo joinInfo)
         {
-            var data = JsonUtility.ToJson(playerJoinInfo);
+            var data = JsonUtility.ToJson(joinInfo);
             StartCoroutine(SendData(data));
         }
 
@@ -195,7 +390,7 @@ namespace WordSearchBattleShared.API
             };
 
             var data = JsonUtility.ToJson(sessionData);
-            StartCoroutine(SendData(data));
+            SendGameData(data);
         }
 
         public void SendWordFound(WordItem wordItem)
@@ -207,7 +402,7 @@ namespace WordSearchBattleShared.API
             };
 
             var data = JsonUtility.ToJson(sessionData);
-            StartCoroutine(SendData(data));
+            SendGameData(data);
         }
 
         public void SendGameStart()
@@ -225,7 +420,7 @@ namespace WordSearchBattleShared.API
             };
 
             var data = JsonUtility.ToJson(sessionData);
-            StartCoroutine(SendData(data));
+            SendGameData(data);
         }
 
         private void HandleSocketReceivedMessage(SessionData message)
@@ -247,7 +442,11 @@ namespace WordSearchBattleShared.API
                 case SocketDataType.Error:
                     //The server sends a reason, e.g. "Room is full.", as a JSON string.
                     Debug.LogWarning($"Server error: {message.Data?.Trim('"')}");
-                    Disconnect();
+                    //Our rejoin was refused: the rejoin loop gives up.
+                    if (reconnecting != null)
+                        attemptRefused = true;
+                    else
+                        Disconnect();
                     break;
 
                 case SocketDataType.WordCompleted:
@@ -273,6 +472,10 @@ namespace WordSearchBattleShared.API
                 case SocketDataType.PlayerList:
                     ReceivedPlayerList(message.Data);
                     break;
+
+                case SocketDataType.PlayerConnection:
+                    ReceivedPlayerConnection(message.Data);
+                    break;
             }
         }
         private void ReceivedGameComplete(string data)
@@ -290,9 +493,23 @@ namespace WordSearchBattleShared.API
 
         private void ReceivedPlayerDetails(string data)
         {
-            this.PlayerDetails = JsonUtility.FromJson<PlayerInfo>(data);
+            var details = JsonUtility.FromJson<PlayerDetailsItem>(data);
+            this.PlayerDetails = new PlayerInfo
+            {
+                PlayerId = details.PlayerId,
+                PlayerName = details.PlayerName,
+                ColorEnum = details.ColorEnum,
+                RoomCode = details.RoomCode,
+            };
+            rejoinToken = details.RejoinToken;
+            hasSeat = !string.IsNullOrEmpty(rejoinToken);
+
             _gameDataObject.SetRoomCode(this.PlayerDetails.RoomCode);
             _gameDataObject.SetPlayerName(this.PlayerDetails.PlayerName);
+
+            //The server sends the player list and, mid-round, the board right after this.
+            if (reconnecting != null)
+                RejoinSucceeded();
         }
 
         private void ReceivedColorChanged(string data)
@@ -312,6 +529,9 @@ namespace WordSearchBattleShared.API
 
         private void ReceivedPlayerLeft(string data)
             => OnPlayerLeft?.Invoke(JsonUtility.FromJson<PlayerInfo>(data));
+
+        private void ReceivedPlayerConnection(string data)
+            => OnPlayerConnection?.Invoke(JsonUtility.FromJson<PlayerConnectionItem>(data));
 
     }
 

@@ -9,12 +9,38 @@ using System.Drawing;
 using WordSearchBattleShared.Enums;
 using WordSearchBattleAPI.Algorithm;
 using Microsoft.EntityFrameworkCore;
+using System.Security.Cryptography;
 
 namespace WordSearchBattleAPI.Managers
 {
     public class GameRoomManager(JoinRequestInfo masterPlayerInfo, Func<string, CancellationToken, Task> removeRoomAsync, IServiceProvider serviceProvider)
     {
-        private readonly ConcurrentDictionary<WebSocket, PlayerResultInfo> usersDictionary = [];
+        //How long a player who lost their connection keeps their seat (name, color, score, master role) to rejoin it.
+        public static readonly TimeSpan RejoinGracePeriod = TimeSpan.FromSeconds(30);
+
+        //One seat per player, by player id. A seat outlives its socket while the player may still rejoin.
+        private class PlayerSeat(PlayerResultInfo info, string rejoinToken)
+        {
+            public PlayerResultInfo Info { get; } = info;
+            public string RejoinToken { get; } = rejoinToken;
+            //Null while the player is disconnected.
+            public WebSocket? Socket { get; set; }
+            //Running while the player is disconnected; removes the seat when it runs out.
+            public CancellationTokenSource? GraceTimer { get; set; }
+            public bool IsConnected => Socket != null;
+        }
+
+        private readonly ConcurrentDictionary<int, PlayerSeat> seats = [];
+        //Guards seat changes that must happen together: (dis)connecting, rejoining, removing and closing the room.
+        private readonly object seatLock = new();
+        private bool roomClosed = false;
+        private CancellationToken roomToken = CancellationToken.None;
+
+        //What a player rejoining mid-round needs to redraw the board.
+        private readonly List<WordItem> foundWords = [];
+        private readonly object foundWordsLock = new();
+        private EndDataItem? lastEndData;
+
         private SemaphoreSlim pickColorSemaphor = new(1, 1);
         private SemaphoreSlim wordCompleteSemaphor = new(1, 1);
         private SemaphoreSlim joinSemaphor = new(1, 1);
@@ -23,57 +49,132 @@ namespace WordSearchBattleAPI.Managers
         private const int GameEndingSeconds = 3;
         private int playerIdCounter = 0;
 
+        private IEnumerable<PlayerResultInfo> Players => seats.Values.Select(x => x.Info).OrderBy(x => x.PlayerId);
+
+        private IEnumerable<WebSocket> ConnectedSockets => seats.Values.Select(x => x.Socket).OfType<WebSocket>();
+
+        private PlayerSeat? FindSeat(WebSocket socket) => seats.Values.FirstOrDefault(x => x.Socket == socket);
+
         #region Startup
 
         public void Initialize(CancellationToken token)
         {
+            roomToken = token;
             _ = CleanupSocketsAsync(token);
         }
 
+        //Catches sockets that died without their read loop noticing.
         public async Task CleanupSocketsAsync(CancellationToken token)
         {
-            while (!token.IsCancellationRequested)
+            try
             {
-                await Task.Delay(TimeSpan.FromSeconds(30), token);
-                CheckAndRemoveClients(false, token);
-            }
+                while (!token.IsCancellationRequested)
+                {
+                    await Task.Delay(TimeSpan.FromSeconds(30), token);
 
-            //Do not pass in cancellation token, we want to force remove the clients, the original request has been canceled.
-            CheckAndRemoveClients(true, CancellationToken.None);
+                    foreach (var socket in ConnectedSockets)
+                        if (socket.State != WebSocketState.Open && socket.State != WebSocketState.Connecting)
+                            SocketLost(socket);
+                }
+            }
+            catch (OperationCanceledException)
+            {
+                //The room was removed.
+            }
         }
 
-        private void CheckAndRemoveClients(bool forceClose, CancellationToken token)
+        //Every way a socket can die (read loop ended, failed send, cleanup sweep) ends here, except a deliberate leave.
+        //The seat is kept for RejoinGracePeriod so the player can come back with their rejoin token.
+        private void SocketLost(WebSocket socket)
         {
-            foreach (var socket in usersDictionary.Keys)
+            PlayerSeat? seat;
+            CancellationTokenSource graceTimer;
+
+            lock (seatLock)
             {
-                if (token.IsCancellationRequested)
+                //Already handled, or the seat was taken back by a newer socket.
+                seat = FindSeat(socket);
+                if (seat == null)
                     return;
 
-                if (forceClose || (socket.State != WebSocketState.Open && socket.State != WebSocketState.Connecting))
-                    RemoveClient(socket);
+                seat.Socket = null;
+                seat.Info.Disconnected = true;
+                StopGraceTimer(seat);
+                graceTimer = CancellationTokenSource.CreateLinkedTokenSource(roomToken);
+                seat.GraceTimer = graceTimer;
             }
+
+            ConsoleLog.WriteLine($"Player {seat.Info.PlayerName} lost connection to room {masterPlayerInfo.RoomCode}, keeping their seat for {RejoinGracePeriod.TotalSeconds}s.");
+
+            _ = SendOutPlayerConnectionAsync(seat.Info, CancellationToken.None);
+            _ = RemoveSeatAfterGracePeriodAsync(seat, graceTimer.Token);
         }
 
-
-        private void RemoveClient(WebSocket client)
+        private async Task RemoveSeatAfterGracePeriodAsync(PlayerSeat seat, CancellationToken token)
         {
-            //A socket can be removed twice (failed send, then the read loop's finally).
-            if (!usersDictionary.TryRemove(client, out var userInfo))
-                return;
-
-            if (usersDictionary.IsEmpty)
+            try
             {
-                //We do not want this to get cancelled
-                _ = removeRoomAsync?.Invoke(masterPlayerInfo.RoomCode!, CancellationToken.None);
+                await Task.Delay(RejoinGracePeriod, token);
+            }
+            catch (OperationCanceledException)
+            {
+                //The player rejoined, or the room was removed.
                 return;
             }
 
-            if (userInfo.PlayerName == masterPlayerInfo.PlayerName)
-                masterPlayerInfo.PlayerName = usersDictionary.FirstOrDefault().Value.PlayerName;
+            if (RemoveSeat(seat, () => !seat.IsConnected && !token.IsCancellationRequested))
+                ConsoleLog.WriteLine($"Player {seat.Info.PlayerName} did not rejoin room {masterPlayerInfo.RoomCode} in time.");
+        }
 
-            //The room's removal above deletes all its player rows, so this is only needed while the room lives on.
-            _ = RemovePlayerGameSessionAsync(userInfo);
-            _ = SendOutPlayerLeftAsync(userInfo, CancellationToken.None);
+        //A deliberate leave: the seat goes at once.
+        private void PlayerLeft(WebSocket socket)
+        {
+            PlayerSeat? seat;
+            lock (seatLock)
+                seat = FindSeat(socket);
+
+            if (seat != null && RemoveSeat(seat, () => seat.Socket == socket))
+                ConsoleLog.WriteLine($"Player {seat.Info.PlayerName} left room {masterPlayerInfo.RoomCode}.");
+        }
+
+        //Removes the seat for good. Removes the room when it was the last seat.
+        private bool RemoveSeat(PlayerSeat seat, Func<bool> stillApplies)
+        {
+            bool roomIsEmpty;
+
+            lock (seatLock)
+            {
+                if (!stillApplies() || !seats.TryRemove(new KeyValuePair<int, PlayerSeat>(seat.Info.PlayerId, seat)))
+                    return false;
+
+                seat.Socket = null;
+                StopGraceTimer(seat);
+
+                roomIsEmpty = seats.IsEmpty;
+                if (roomIsEmpty)
+                    roomClosed = true;
+                //Hand the master role to someone else, preferring a connected player.
+                else if (seat.Info.PlayerName == masterPlayerInfo.PlayerName)
+                    masterPlayerInfo.PlayerName = seats.Values.OrderBy(x => !x.IsConnected).ThenBy(x => x.Info.PlayerId).First().Info.PlayerName;
+            }
+
+            if (roomIsEmpty)
+            {
+                //We do not want this to get cancelled. The room's removal deletes all its player rows.
+                _ = removeRoomAsync?.Invoke(masterPlayerInfo.RoomCode!, CancellationToken.None);
+                return true;
+            }
+
+            _ = RemovePlayerGameSessionAsync(seat.Info);
+            _ = SendOutPlayerLeftAsync(seat.Info, CancellationToken.None);
+            return true;
+        }
+
+        private static void StopGraceTimer(PlayerSeat seat)
+        {
+            seat.GraceTimer?.Cancel();
+            seat.GraceTimer?.Dispose();
+            seat.GraceTimer = null;
         }
 
 
@@ -84,7 +185,9 @@ namespace WordSearchBattleAPI.Managers
                 await Task.Delay(100, token);
 
             //One join at a time, so two players cannot both take the last seat or the same name.
+            //A disconnected player's seat still counts: it is theirs until they rejoin or the grace period ends.
             bool roomIsFull = false;
+            PlayerSeat seat;
             await joinSemaphor.WaitAsync(token);
             try
             {
@@ -93,20 +196,30 @@ namespace WordSearchBattleAPI.Managers
                 var gameSession = gameContext.GameSessions.FirstOrDefault(x => x.RoomCode == masterPlayerInfo.RoomCode);
                 var maxPlayers = gameSession?.MaxPlayers ?? GameSession.DefaultMaxPlayers;
 
-                if (usersDictionary.Count >= maxPlayers)
-                    roomIsFull = true;
-                else
+                lock (seatLock)
                 {
-                    info.PlayerId = GetNextPlayerId();
-                    FindAndReplacePlayerName(info);
-
-                    if (!usersDictionary.TryAdd(socket, info))
+                    if (roomClosed || seats.Count >= maxPlayers)
                     {
-                        ConsoleLog.WriteLine($"Socket was not added to game session {masterPlayerInfo.RoomCode}.");
-                        return;
+                        roomIsFull = true;
+                        seat = null!;
                     }
+                    else
+                    {
+                        info.PlayerId = GetNextPlayerId();
+                        FindAndReplacePlayerName(info);
 
-                    //Only the room list reads these rows, so a failure here must not stop the player from playing.
+                        seat = new PlayerSeat(info, Guid.NewGuid().ToString("N")) { Socket = socket };
+                        if (!seats.TryAdd(info.PlayerId, seat))
+                        {
+                            ConsoleLog.WriteLine($"Socket was not added to game session {masterPlayerInfo.RoomCode}.");
+                            return;
+                        }
+                    }
+                }
+
+                //Only the room list reads these rows, so a failure here must not stop the player from playing.
+                if (!roomIsFull)
+                {
                     try
                     {
                         if (gameSession != null)
@@ -134,17 +247,78 @@ namespace WordSearchBattleAPI.Managers
             if (roomIsFull)
             {
                 ConsoleLog.WriteLine($"Room {masterPlayerInfo.RoomCode} is full, player {info.PlayerName} was turned away.");
-                await SendDataToSocketsAsync(SocketDataType.Error, "Room is full.", [socket], token);
-                await socket.CloseAsync(WebSocketCloseStatus.PolicyViolation, "Room is full.", CancellationToken.None);
+                await RefuseSocketAsync(socket, "Room is full.");
                 return;
             }
 
             ConsoleLog.WriteLine($"Socket added to game session {masterPlayerInfo.RoomCode}.");
 
             await SendPlayerJoinedDataAsync(info, token);
-            await SendPlayerDetails(info, socket, token);
+            await SendPlayerDetails(seat, socket, token);
             await SendPlayerListAsync(socket, token);
             await ReadStreamRecursivelyAsync(socket, info, token);
+        }
+
+        //Puts a player back in the seat they lost, if the id and token match a seat in this room.
+        public async Task RejoinClientAsync(WebSocket socket, int playerId, string rejoinToken, CancellationToken token)
+        {
+            while (socket.State == WebSocketState.Connecting)
+                await Task.Delay(100, token);
+
+            PlayerSeat? seat;
+            WebSocket? oldSocket = null;
+
+            lock (seatLock)
+            {
+                if (roomClosed || !seats.TryGetValue(playerId, out seat) || !TokensMatch(seat.RejoinToken, rejoinToken))
+                    seat = null;
+                else
+                {
+                    //The old socket may not have noticed it is dead yet; the seat moves to the new one either way.
+                    oldSocket = seat.Socket;
+                    seat.Socket = socket;
+                    seat.Info.Disconnected = false;
+                    StopGraceTimer(seat);
+                }
+            }
+
+            if (seat == null)
+            {
+                ConsoleLog.WriteLine($"Player {playerId} could not rejoin room {masterPlayerInfo.RoomCode}: no matching seat.");
+                await RefuseSocketAsync(socket, "Could not rejoin the room.");
+                return;
+            }
+
+            //Its read loop then ends, and finds the seat no longer belongs to it.
+            if (oldSocket != null)
+                try { oldSocket.Abort(); } catch { }
+
+            ConsoleLog.WriteLine($"Player {seat.Info.PlayerName} rejoined room {masterPlayerInfo.RoomCode}.");
+
+            await SendPlayerDetails(seat, socket, token);
+            await SendPlayerListAsync(socket, token);
+            await SendGameStateAsync(socket, token);
+            await SendOutPlayerConnectionAsync(seat.Info, token);
+            await ReadStreamRecursivelyAsync(socket, seat.Info, token);
+        }
+
+        private static bool TokensMatch(string expected, string actual)
+            => CryptographicOperations.FixedTimeEquals(Encoding.UTF8.GetBytes(expected), Encoding.UTF8.GetBytes(actual));
+
+        //Tells a socket why it cannot play here, then closes it.
+        public static async Task RefuseSocketAsync(WebSocket socket, string reason)
+        {
+            try
+            {
+                var sessionData = new SessionData { DataType = SocketDataType.Error, Data = JsonSerializer.Serialize(reason) };
+                var data = Encoding.UTF8.GetBytes(JsonSerializer.Serialize(sessionData));
+                await socket.SendAsync(new ArraySegment<byte>(data), WebSocketMessageType.Text, true, CancellationToken.None);
+                await socket.CloseAsync(WebSocketCloseStatus.PolicyViolation, reason, CancellationToken.None);
+            }
+            catch (Exception ex)
+            {
+                ConsoleLog.WriteLine($"Could not refuse socket ({reason}): {ex.Message}");
+            }
         }
 
         private void FindAndReplacePlayerName(PlayerResultInfo info)
@@ -155,14 +329,14 @@ namespace WordSearchBattleAPI.Managers
             {
                 if (dupCount == 0)
                 {
-                    if (usersDictionary.Any(x => x.Value.PlayerName == info.PlayerName))
+                    if (Players.Any(x => x.PlayerName == info.PlayerName))
                         FindAndReplacePlayerName(info, dupCount + 1);
                     else
                         return;
                 }
                 else
                 {
-                    if (usersDictionary.Any(x => x.Value.PlayerName == info.PlayerName + " " + dupCount))
+                    if (Players.Any(x => x.PlayerName == info.PlayerName + " " + dupCount))
                         FindAndReplacePlayerName(info, dupCount + 1);
                     else
                         info.PlayerName += " " + (dupCount + 1);
@@ -200,7 +374,7 @@ namespace WordSearchBattleAPI.Managers
             => await SendDataToSocketsAsync(dataType, dataToSend, [socket], token);
 
         private async Task SendDataToUsersAsync(SocketDataType dataType, object dataToSend, CancellationToken token)
-            => await SendDataToSocketsAsync(dataType, dataToSend, usersDictionary.Select(x => x.Key), token);
+            => await SendDataToSocketsAsync(dataType, dataToSend, ConnectedSockets.ToList(), token);
 
         private async Task SendDataToSocketsAsync(SocketDataType dataType, object dataToSend, IEnumerable<WebSocket> sockets, CancellationToken token)
         {
@@ -211,7 +385,7 @@ namespace WordSearchBattleAPI.Managers
             };
 
             byte[] data = Encoding.UTF8.GetBytes(JsonSerializer.Serialize(sessionData));
-            List<WebSocket> clientsToRemove = [];
+            List<WebSocket> lostSockets = [];
 
             foreach (var socket in sockets)
             {
@@ -220,7 +394,7 @@ namespace WordSearchBattleAPI.Managers
                     //State is never 'Connecting' here, we previously await for it to be open.
                     if (socket.State != WebSocketState.Open)
                     {
-                        clientsToRemove.Add(socket);
+                        lostSockets.Add(socket);
                         continue;
                     }
 
@@ -231,18 +405,23 @@ namespace WordSearchBattleAPI.Managers
                 }
                 catch (Exception ex)
                 {
-                    await socket.CloseAsync(WebSocketCloseStatus.InternalServerError, ex.Message, CancellationToken.None);
-                    clientsToRemove.Add(socket);
+                    ConsoleLog.WriteLine($"Send failed in room {masterPlayerInfo.RoomCode}: {ex.Message}");
+                    //Ends the socket's read loop too.
+                    try { socket.Abort(); } catch { }
+                    lostSockets.Add(socket);
                 }
             }
 
-            foreach (var client in clientsToRemove)
-                RemoveClient(client);
+            foreach (var socket in lostSockets)
+                SocketLost(socket);
         }
 
 
         public async Task ReadStreamRecursivelyAsync(WebSocket socket, PlayerResultInfo playerInfo, CancellationToken token)
         {
+            //A Leave message, or a normal close from the client, removes the player at once. Anything else keeps their seat.
+            bool leftOnPurpose = false;
+
             try
             {
                 WebSocketReceiveResult receiveResult = new(0, WebSocketMessageType.Text, true);
@@ -253,6 +432,12 @@ namespace WordSearchBattleAPI.Managers
 
                     receiveResult = await socket.ReceiveAsync(new ArraySegment<byte>(buffer), token);
 
+                    if (receiveResult.MessageType == WebSocketMessageType.Close)
+                    {
+                        leftOnPurpose = receiveResult.CloseStatus == WebSocketCloseStatus.NormalClosure;
+                        ConsoleLog.WriteLine($"Socket closed by client ({receiveResult.CloseStatus}) in room {masterPlayerInfo.RoomCode}, player {playerInfo.PlayerName}.");
+                        break;
+                    }
 
                     if (socket.State != WebSocketState.Open || receiveResult.Count == 0)
                     {
@@ -263,6 +448,12 @@ namespace WordSearchBattleAPI.Managers
                     var message = Encoding.UTF8.GetString(buffer, 0, receiveResult.Count);
 
                     var result = JsonSerializer.Deserialize<SessionData>(message);
+                    if (result?.DataType == SocketDataType.Leave)
+                    {
+                        leftOnPurpose = true;
+                        break;
+                    }
+
                     if (result != null)
                         _ = HandleServerReceivedMessageAsync(result, playerInfo, token);
                 }
@@ -273,12 +464,26 @@ namespace WordSearchBattleAPI.Managers
             }
             finally
             {
-                await socket.CloseAsync(WebSocketCloseStatus.NormalClosure, "Closed", CancellationToken.None);
-                RemoveClient(socket);
+                if (leftOnPurpose)
+                    PlayerLeft(socket);
+                else
+                    SocketLost(socket);
+
+                try
+                {
+                    if (socket.State == WebSocketState.Open || socket.State == WebSocketState.CloseReceived)
+                        await socket.CloseAsync(WebSocketCloseStatus.NormalClosure, "Closed", CancellationToken.None);
+                }
+                catch (Exception ex)
+                {
+                    ConsoleLog.WriteLine($"Error closing socket: {ex.Message}");
+                }
+
                 ConsoleLog.WriteLine($"Closed socket. Room {masterPlayerInfo.RoomCode}, Player {playerInfo.PlayerName}.");
             }
         }
         #endregion
+
 
 
         private async Task HandleServerReceivedMessageAsync(SessionData? result, PlayerResultInfo playerInfo, CancellationToken token)
@@ -328,12 +533,55 @@ namespace WordSearchBattleAPI.Managers
         private async Task SendOutWordCompletedAsync(WordItem data, CancellationToken token)
             => await SendDataToUsersAsync(SocketDataType.WordCompleted, data, token);
 
-        private async Task SendPlayerDetails(PlayerInfo info, WebSocket socket, CancellationToken token)
-            => await SendDataToUserAsync(SocketDataType.PlayerDetails, info, socket, token);
+        //Only the player themselves gets their rejoin token.
+        private async Task SendPlayerDetails(PlayerSeat seat, WebSocket socket, CancellationToken token)
+        {
+            var details = new PlayerDetailsItem
+            {
+                PlayerId = seat.Info.PlayerId,
+                PlayerName = seat.Info.PlayerName,
+                ColorEnum = seat.Info.ColorEnum,
+                RoomCode = seat.Info.RoomCode,
+                Disconnected = seat.Info.Disconnected,
+                RejoinToken = seat.RejoinToken,
+            };
 
-        //Send the current roster (with colors) to a newly joined player.
+            await SendDataToUserAsync(SocketDataType.PlayerDetails, details, socket, token);
+        }
+
+        //Send the current roster (with colors) to a newly joined or rejoined player.
         private async Task SendPlayerListAsync(WebSocket socket, CancellationToken token)
-            => await SendDataToUserAsync(SocketDataType.PlayerList, new PlayerListItem { PlayerList = usersDictionary.Values.Select(x => (PlayerInfo)x).ToList() }, socket, token);
+            => await SendDataToUserAsync(SocketDataType.PlayerList, new PlayerListItem { PlayerList = Players.Select(x => (PlayerInfo)x).ToList() }, socket, token);
+
+        private async Task SendOutPlayerConnectionAsync(PlayerInfo player, CancellationToken token)
+            => await SendDataToUsersAsync(SocketDataType.PlayerConnection, new PlayerConnectionItem { PlayerId = player.PlayerId, Disconnected = player.Disconnected }, token);
+
+        //For a rejoined player: the board and the words found so far if a round is on, or the results if it just ended.
+        private async Task SendGameStateAsync(WebSocket socket, CancellationToken token)
+        {
+            using var scope = serviceProvider.CreateScope();
+            var gameContext = scope.ServiceProvider.GetRequiredService<GameContext>();
+            var gameSession = gameContext.GameSessions.AsNoTracking().FirstOrDefault(x => x.RoomCode == masterPlayerInfo.RoomCode);
+            if (gameSession == null)
+                return;
+
+            if (gameSession.GameSessionStatusCode == GameSessionStatus.InProgress && gameSession.WordList != null && gameSession.LetterGrid != null)
+            {
+                List<WordItem> wordsFound;
+                lock (foundWordsLock)
+                    wordsFound = [.. foundWords];
+
+                await SendDataToUserAsync(SocketDataType.Start, new GameStartItem
+                {
+                    WordList = gameSession.WordList,
+                    LetterGrid = gameSession.LetterGrid,
+                    PlayerList = Players.Select(x => (PlayerInfo)x).ToList(),
+                    FoundWords = wordsFound,
+                }, socket, token);
+            }
+            else if (gameSession.GameSessionStatusCode == GameSessionStatus.Completed && lastEndData != null)
+                await SendDataToUserAsync(SocketDataType.End, lastEndData, socket, token);
+        }
 
         private async Task SendOutColorChangedAsync(ColorPickerItem data, CancellationToken token)
             => await SendDataToUsersAsync(SocketDataType.ColorChanged, data, token);
@@ -353,7 +601,7 @@ namespace WordSearchBattleAPI.Managers
                 if (!Enum.IsDefined(typeof(KnownColor), colorEnum))
                     return;
 
-                if (usersDictionary.Any(x => x.Value.ColorEnum == colorEnum))
+                if (Players.Any(x => x.ColorEnum == colorEnum))
                     return;
 
                 var currentColor = playerInfo.ColorEnum;
@@ -412,6 +660,9 @@ namespace WordSearchBattleAPI.Managers
                 gameContext.WordList.Add(completedWord);
                 await gameContext.SaveChangesAsync(token);
 
+                lock (foundWordsLock)
+                    foundWords.Add(wordItem);
+
                 await SendOutWordCompletedAsync(wordItem, token);
 
                 var distinctWordCount = gameContext.WordList
@@ -460,6 +711,7 @@ namespace WordSearchBattleAPI.Managers
             await gameContext.DeleteWordDataAsync(gameSession, token);
 
             var endData = GetGameResults();
+            lastEndData = endData;
             ConsoleLog.WriteLine($"Game results. Room: '{masterPlayerInfo.RoomCode}', {(endData.IsTie ? "tie between" : "winner")}: {string.Join(", ", endData.WinnerNames)}.");
 
             await SendOutGameCompletedAsync(endData, token);
@@ -468,7 +720,7 @@ namespace WordSearchBattleAPI.Managers
         //The winners are the players who found the most words. More than one winner is a tie.
         private EndDataItem GetGameResults()
         {
-            var results = usersDictionary.Values.ToList();
+            var results = Players.ToList();
             var mostWords = results.Count > 0 ? results.Max(x => x.WordsCorrect) : 0;
             var winners = results.Where(x => x.WordsCorrect == mostWords).ToList();
 
@@ -516,7 +768,7 @@ namespace WordSearchBattleAPI.Managers
         {
             PlayerJoinedInfo playerJoinedInfo = new()
             {
-                PlayerCount = usersDictionary.Count,
+                PlayerCount = seats.Count,
                 PlayerName = client.PlayerName,
                 PlayerId = client.PlayerId,
             };
@@ -527,17 +779,17 @@ namespace WordSearchBattleAPI.Managers
 
         private void AssignRandomPlayerColors()
         {
-            var playersWithNoColor = usersDictionary.Where(x => x.Value.ColorEnum == KnownColor.Transparent).ToList();
+            var playersWithNoColor = Players.Where(x => x.ColorEnum == KnownColor.Transparent).ToList();
 
             foreach (var player in playersWithNoColor)
             {
                 while (true)
                 {
                     var randomColor = Random.Shared.Next((int)KnownColor.AliceBlue, (int)KnownColor.RebeccaPurple);
-                    if (usersDictionary.Any(x => x.Value.ColorEnum != KnownColor.Transparent && (int)x.Value.ColorEnum == randomColor))
+                    if (Players.Any(x => x.ColorEnum != KnownColor.Transparent && (int)x.ColorEnum == randomColor))
                         continue;
 
-                    player.Value.ColorEnum = (KnownColor)randomColor;
+                    player.ColorEnum = (KnownColor)randomColor;
                     break;
                 }
             }
@@ -549,6 +801,9 @@ namespace WordSearchBattleAPI.Managers
             try
             {
                 ClearPlayerWordCounts();
+                lastEndData = null;
+                lock (foundWordsLock)
+                    foundWords.Clear();
 
                 using var scope = serviceProvider.CreateScope();
                 var gameContext = scope.ServiceProvider.GetRequiredService<GameContext>();
@@ -583,7 +838,7 @@ namespace WordSearchBattleAPI.Managers
                 {
                     WordList = gameSession.WordList,
                     LetterGrid = gameSession.LetterGrid,
-                    PlayerList = usersDictionary.Select(x => (PlayerInfo)x.Value).ToList(),
+                    PlayerList = Players.Select(x => (PlayerInfo)x).ToList(),
                 };
 
                 gameSession.GameSessionStatusCode = GameSessionStatus.InProgress;
@@ -621,12 +876,12 @@ namespace WordSearchBattleAPI.Managers
 
         private void ClearPlayerWordCounts()
         {
-            foreach (var player in usersDictionary.Values)
+            foreach (var player in Players)
                 player.WordsCorrect = 0;
         }
 
         public int GetPlayerCount()
-            => usersDictionary.Count;
+            => seats.Count;
 
         public string GetRoomCode()
             => masterPlayerInfo.RoomCode ?? string.Empty;

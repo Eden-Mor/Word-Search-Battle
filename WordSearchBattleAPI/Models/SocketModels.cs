@@ -29,6 +29,8 @@ namespace WordSearchBattleAPI.Models
         public List<string>? WordList { get; set; }
         public string? LetterGrid { get; set; }
         public List<PlayerInfo>? PlayerList { get; set; }
+        //Words already found this round. Empty when a round starts; filled when a player rejoins mid-round so they can redraw the highlights.
+        public List<WordItem> FoundWords { get; set; } = [];
     }
 
     public class GameEndingItem
@@ -74,6 +76,8 @@ namespace WordSearchBattleAPI.Models
         public string PlayerName { get; set; } = string.Empty;
         public KnownColor ColorEnum { get; set; } = KnownColor.Transparent;
         public string RoomCode { get; set; } = string.Empty;
+        //True while the player's socket is gone but their seat is kept for them to rejoin.
+        public bool Disconnected { get; set; }
 
         public override string ToString()
         {
@@ -84,6 +88,19 @@ namespace WordSearchBattleAPI.Models
             sb.AppendLine($"Room Code: {RoomCode}");
             return sb.ToString();
         }
+    }
+
+    //Sent only to the player it describes: the token lets them rejoin their seat after losing the connection.
+    public class PlayerDetailsItem : PlayerInfo
+    {
+        public string RejoinToken { get; set; } = string.Empty;
+    }
+
+    //A player lost their connection (their seat is kept for a while) or came back.
+    public class PlayerConnectionItem
+    {
+        public int PlayerId { get; set; }
+        public bool Disconnected { get; set; }
     }
 
     public class PlayerListItem
@@ -102,6 +119,9 @@ namespace WordSearchBattleAPI.Models
         public string? RoomCode { get; set; }
         //Only used when creating a room (no room code). Public rooms are listed by GetPublicGames; private ones are joined by code only.
         public bool IsPublic { get; set; } = true;
+        //Set together to take back a seat after the connection dropped, from the PlayerDetails the server sent on join.
+        public int PlayerId { get; set; }
+        public string? RejoinToken { get; set; }
     }
 
     //One room in the GET WordSearch/GetPublicGames response.
@@ -125,5 +145,8 @@ namespace WordSearchBattleAPI.Models
         PlayerLeft = 7,
         PlayerList = 8,
         Ending = 9,
+        //Client to server: the player is leaving on purpose, remove them now instead of keeping their seat.
+        Leave = 10,
+        PlayerConnection = 11,
     }
 }

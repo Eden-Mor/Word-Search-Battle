@@ -60,7 +60,8 @@ public class GameBoardLogic
         _gameClient.OnPlayerJoined = OnPlayerJoined;
         _gameClient.OnPlayerLeft = PlayerLeft;
         _gameClient.OnPlayerList = PlayerListReceived;
-        _gameClient.OnWordComplete = MarkWord;
+        _gameClient.OnPlayerConnection = item => _gameDataObject.SetPlayerDisconnected(item.PlayerId, item.Disconnected);
+        _gameClient.OnWordComplete = item => MarkWord(item, playSound: true);
         _gameClient.OnColorPicked = ColorPicked;
         _gameClient.OnGameEnding = item => _gameView.GameEnding(item.SecondsRemaining);
         _gameClient.OnGameComplete = GameComplete;
@@ -84,11 +85,13 @@ public class GameBoardLogic
         _colorPickerManager.ColorUnChosen(item.OldColor);
     }
 
-    private void MarkWord(WordItem item)
+    private void MarkWord(WordItem item, bool playSound)
     {
-        var player = _gameDataObject._playerList.First(x => x.PlayerId == item.PlayerId);
-        _wordListManager.MarkWordCompleted(item.Word, player.PlayerName);
-        SoundCues.PlayWordFound(item.PlayerId == _gameClient.PlayerDetails.PlayerId);
+        //The finder may have left since (words redrawn after a rejoin).
+        var player = _gameDataObject._playerList.FirstOrDefault(x => x.PlayerId == item.PlayerId);
+        _wordListManager.MarkWordCompleted(item.Word, player.PlayerName ?? string.Empty);
+        if (playSound)
+            SoundCues.PlayWordFound(item.PlayerId == _gameClient.PlayerDetails.PlayerId);
         Position start = new() { X = item.StartX, Y = item.StartY };
 
         var length = item.Word.Length - 1;
@@ -175,6 +178,10 @@ public class GameBoardLogic
 
         _gameView.StartGame();
         SetupGame();
+
+        //Only set when we rejoined mid-round: redraw what was found while we were away, quietly.
+        foreach (var word in gameStartInfo.FoundWords ?? new())
+            MarkWord(word, playSound: false);
     }
 
     private void UserActionEvents_LoginClicked(bool local)

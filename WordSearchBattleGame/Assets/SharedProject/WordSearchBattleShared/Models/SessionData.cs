@@ -25,6 +25,8 @@ namespace WordSearchBattleShared.Models
         public List<string> WordList;
         public string LetterGrid;
         public List<PlayerInfo> PlayerList;
+        //Empty when a round starts; the words found so far when we rejoin mid-round.
+        public List<WordItem> FoundWords;
     }
 
     [Serializable]
@@ -61,6 +63,27 @@ namespace WordSearchBattleShared.Models
         public string PlayerName;
         public KnownColor ColorEnum;
         public string RoomCode;
+        //True while the player lost their connection and may still rejoin.
+        public bool Disconnected;
+    }
+
+    //Our own details, sent on join and rejoin. The token lets us take our seat back after the connection drops.
+    [Serializable]
+    public struct PlayerDetailsItem
+    {
+        public int PlayerId;
+        public string PlayerName;
+        public KnownColor ColorEnum;
+        public string RoomCode;
+        public bool Disconnected;
+        public string RejoinToken;
+    }
+
+    [Serializable]
+    public struct PlayerConnectionItem
+    {
+        public int PlayerId;
+        public bool Disconnected;
     }
 
     [Serializable]
@@ -99,6 +122,9 @@ namespace WordSearchBattleShared.Models
         public string PlayerName;
         public string RoomCode;
         public bool IsPublic;
+        //Set together to rejoin our seat after the connection dropped.
+        public int PlayerId;
+        public string RejoinToken;
     }
 
     //One room in the GET WordSearch/GetPublicGames response (REST, parsed with Newtonsoft).
@@ -122,6 +148,9 @@ namespace WordSearchBattleShared.Models
         PlayerDetails = 6,
         PlayerLeft = 7,
         PlayerList = 8,
-        Ending = 9
+        Ending = 9,
+        //We are leaving on purpose: remove us now instead of keeping our seat.
+        Leave = 10,
+        PlayerConnection = 11
     }
 }

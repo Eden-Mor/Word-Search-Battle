@@ -35,7 +35,17 @@ public class PlayerListManager : MonoBehaviour
     {
         foreach (Transform child in _playerListObject.transform)
             if (child.TryGetComponent<TMP_Text>(out var text))
-                text.color = SettingsManager.FontColor;
+                text.color = GetTextColor(_gameDataObject._playerList.Find(x => x.PlayerId.ToString() == child.name));
+    }
+
+    //A player who lost their connection is greyed out until they rejoin or their seat is given up.
+    private static Color GetTextColor(PlayerInfo player)
+    {
+        var color = SettingsManager.FontColor;
+        if (player.Disconnected)
+            color.a *= 0.4f;
+
+        return color;
     }
 
     private void DestroyChildren()
@@ -82,6 +92,8 @@ public class PlayerListManager : MonoBehaviour
         tmp.text = player.PlayerName;
         tmp.fontSize = 36;
         tmp.alignment = TextAlignmentOptions.Center;
-        tmp.color = SettingsManager.FontColor;
+        tmp.color = GetTextColor(player);
+        if (player.Disconnected)
+            tmp.fontStyle = FontStyles.Italic;
     }
 }

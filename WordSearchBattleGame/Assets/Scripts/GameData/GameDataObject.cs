@@ -60,6 +60,19 @@ namespace Assets.Scripts.GameData
             OnPlayerListChanged?.Invoke(player, false);
         }
 
+        //A player lost their connection (their seat is kept for a while) or came back.
+        public void SetPlayerDisconnected(int playerId, bool disconnected)
+        {
+            var playerIndex = _playerList.FindIndex(x => x.PlayerId == playerId);
+            if (playerIndex < 0)
+                return;
+
+            var player = _playerList[playerIndex];
+            player.Disconnected = disconnected;
+            _playerList[playerIndex] = player;
+            OnPlayerListChanged?.Invoke(null, true);
+        }
+
         public void SetRoomCode(string roomCode)
         {
             _roomCode = roomCode;

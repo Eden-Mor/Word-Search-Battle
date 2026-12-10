@@ -20,7 +20,7 @@ namespace WordSearchBattleAPI.Managers
         {
             try
             {
-                var buffer = new byte[256];
+                var buffer = new byte[1024];
                 var receiveResult = await webSocket.ReceiveAsync(new ArraySegment<byte>(buffer), CancellationToken.None);
                 var stringval = Encoding.UTF8.GetString(buffer, 0, receiveResult.Count);
 
@@ -36,6 +36,20 @@ namespace WordSearchBattleAPI.Managers
 
                 info.RoomCode = GetLettersString(info.RoomCode, string.Empty, true); 
                 info.PlayerName = GetLettersString(info.PlayerName, "default", true);
+
+                //Taking back a seat after the connection dropped. Never creates a room or a new seat.
+                if (!string.IsNullOrEmpty(info.RejoinToken))
+                {
+                    if (string.IsNullOrWhiteSpace(info.RoomCode) || !gameSessions.TryGetValue(info.RoomCode, out var rejoinRoom))
+                    {
+                        ConsoleLog.WriteLine($"Player {info.PlayerId} could not rejoin room {info.RoomCode}: the room is gone.");
+                        await GameRoomManager.RefuseSocketAsync(webSocket, "The room is gone.");
+                        return;
+                    }
+
+                    await rejoinRoom.Item1.RejoinClientAsync(webSocket, info.PlayerId, info.RejoinToken, rejoinRoom.Item2.Token);
+                    return;
+                }
 
                 var cancelTokenSource = new CancellationTokenSource();
 
@@ -88,8 +102,10 @@ namespace WordSearchBattleAPI.Managers
 
         private async Task RemoveRoomAsync(string roomCode, CancellationToken token)
         {
-            gameSessions[roomCode].Item2.Cancel();
-            gameSessions.Remove(roomCode, out _);
+            if (!gameSessions.TryRemove(roomCode, out var room))
+                return;
+
+            room.Item2.Cancel();
             ConsoleLog.WriteLine(string.Format("Room {0} removed.", roomCode));
 
             using var scope = serviceProvider.CreateScope();
