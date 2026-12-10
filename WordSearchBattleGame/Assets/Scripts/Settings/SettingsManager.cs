@@ -36,12 +36,19 @@ public static class SettingsManager
         new(0.3f, 0.08f, 0.1f),    //Maroon
     };
 
+    private const string VolumeKey = "Settings.Volume";
+    private const string MutedKey = "Settings.Muted";
+
+    public const float DefaultVolume = 0.8f;
+
     //Raised after any setting changes, so open screens can update live.
     public static event Action Changed;
 
     private static bool _loaded;
     private static Color _fontColor;
     private static Color _backgroundColor;
+    private static float _volume;
+    private static bool _muted;
 
     [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
     private static void ApplyOnStart()
@@ -49,7 +56,55 @@ public static class SettingsManager
         Changed -= ApplyBackgroundColor;
         Changed += ApplyBackgroundColor;
         ApplyBackgroundColor();
+        ApplyVolume();
     }
+
+    //Not saved to disk on every change, since a slider drag changes it every frame. Call Save when done.
+    public static float Volume
+    {
+        get
+        {
+            Load();
+            return _volume;
+        }
+        set
+        {
+            Load();
+            value = Mathf.Clamp01(value);
+            if (Mathf.Approximately(_volume, value))
+                return;
+
+            _volume = value;
+            PlayerPrefs.SetFloat(VolumeKey, value);
+            ApplyVolume();
+            RaiseChanged();
+        }
+    }
+
+    public static bool Muted
+    {
+        get
+        {
+            Load();
+            return _muted;
+        }
+        set
+        {
+            Load();
+            if (_muted == value)
+                return;
+
+            _muted = value;
+            PlayerPrefs.SetInt(MutedKey, value ? 1 : 0);
+            PlayerPrefs.Save();
+            ApplyVolume();
+            RaiseChanged();
+        }
+    }
+
+    //Every sound in the game goes through the one AudioListener.
+    private static void ApplyVolume()
+        => AudioListener.volume = Muted ? 0f : Volume;
 
     public static Color FontColor
     {
@@ -152,6 +207,8 @@ public static class SettingsManager
         _loaded = true;
         _fontColor = LoadColor(FontColorKey, DefaultFontColor);
         _backgroundColor = LoadColor(BackgroundColorKey, DefaultBackgroundColor);
+        _volume = Mathf.Clamp01(PlayerPrefs.GetFloat(VolumeKey, DefaultVolume));
+        _muted = PlayerPrefs.GetInt(MutedKey, 0) == 1;
     }
 
     private static void RaiseChanged()

@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using TMPro;
 using UnityEngine;
+using UnityEngine.EventSystems;
 using UnityEngine.UI;
 
 //Built at runtime inside the Game Settings canvas, above its close button.
@@ -59,6 +60,9 @@ public class SettingsScreen : MonoBehaviour
                             () => SettingsManager.BackgroundColor,
                             color => SettingsManager.BackgroundColor = color);
 
+        screen.AddText("Sound", 44, 60);
+        screen.AddVolumeRow();
+
         screen.Refresh();
         return screen;
     }
@@ -86,9 +90,15 @@ public class SettingsScreen : MonoBehaviour
 
     private TextMeshProUGUI AddText(string value, float fontSize, float height)
     {
-        var rect = NewRect(value, transform);
-        rect.gameObject.AddComponent<LayoutElement>().preferredHeight = height;
+        var text = CreateText(value, transform, fontSize);
+        text.gameObject.AddComponent<LayoutElement>().preferredHeight = height;
+        return text;
+    }
 
+    //Every text on this screen follows the font color.
+    private TextMeshProUGUI CreateText(string value, Transform parent, float fontSize)
+    {
+        var rect = NewRect(value, parent);
         var text = rect.gameObject.AddComponent<TextMeshProUGUI>();
         if (_font != null)
             text.font = _font;
@@ -153,6 +163,72 @@ public class SettingsScreen : MonoBehaviour
                 gapImage.enabled = selected;
             });
         }
+    }
+
+    //A volume slider, the volume in percent, and a mute toggle.
+    private void AddVolumeRow()
+    {
+        var row = AddRow("Volume", 80, 30);
+
+        var sliderObject = DefaultControls.CreateSlider(new DefaultControls.Resources());
+        sliderObject.name = "VolumeSlider";
+        var sliderRect = sliderObject.GetComponent<RectTransform>();
+        sliderRect.SetParent(row, false);
+        sliderRect.sizeDelta = new Vector2(560, 40);
+
+        var slider = sliderObject.GetComponent<Slider>();
+        slider.minValue = 0f;
+        slider.maxValue = 1f;
+        slider.SetValueWithoutNotify(SettingsManager.Volume);
+        slider.onValueChanged.AddListener(value => SettingsManager.Volume = value);
+        slider.handleRect.sizeDelta = new Vector2(30, 0);
+        sliderObject.transform.Find("Background").GetComponent<Image>().color = new Color(0f, 0f, 0f, 0.5f);
+        var fill = slider.fillRect.GetComponent<Image>();
+
+        //The volume is saved once the drag ends, not on every frame of it.
+        var trigger = sliderObject.AddComponent<EventTrigger>();
+        var pointerUp = new EventTrigger.Entry { eventID = EventTriggerType.PointerUp };
+        pointerUp.callback.AddListener(_ => SettingsManager.Save());
+        trigger.triggers.Add(pointerUp);
+
+        var percent = CreateText("VolumePercent", row, 40);
+        percent.rectTransform.sizeDelta = new Vector2(130, 60);
+
+        var toggleRect = NewRect("Mute", row);
+        toggleRect.sizeDelta = new Vector2(200, 60);
+
+        var box = NewRect("Box", toggleRect);
+        box.anchorMin = box.anchorMax = box.pivot = new Vector2(0f, 0.5f);
+        box.sizeDelta = new Vector2(50, 50);
+        var boxImage = box.gameObject.AddComponent<Image>();
+
+        var check = NewRect("Check", box);
+        Inset(check, 10);
+        var checkImage = check.gameObject.AddComponent<Image>();
+        checkImage.color = new Color(0.15f, 0.15f, 0.15f);
+        checkImage.raycastTarget = false;
+
+        var label = CreateText("Mute", toggleRect, 40);
+        label.alignment = TextAlignmentOptions.Left;
+        label.raycastTarget = true; //Clicking the word toggles it too.
+        label.rectTransform.anchorMin = Vector2.zero;
+        label.rectTransform.anchorMax = Vector2.one;
+        label.rectTransform.offsetMin = new Vector2(66, 0);
+        label.rectTransform.offsetMax = Vector2.zero;
+
+        var toggle = toggleRect.gameObject.AddComponent<Toggle>();
+        toggle.targetGraphic = boxImage;
+        toggle.graphic = checkImage;
+        toggle.SetIsOnWithoutNotify(SettingsManager.Muted);
+        toggle.onValueChanged.AddListener(muted => SettingsManager.Muted = muted);
+
+        _refreshers.Add(() =>
+        {
+            slider.SetValueWithoutNotify(SettingsManager.Volume);
+            toggle.SetIsOnWithoutNotify(SettingsManager.Muted);
+            percent.text = SettingsManager.Muted ? "Off" : $"{Mathf.RoundToInt(SettingsManager.Volume * 100)}%";
+            fill.color = SettingsManager.FontColor;
+        });
     }
 
     private static RectTransform NewRect(string name, Transform parent)
