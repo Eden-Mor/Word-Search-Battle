@@ -19,11 +19,37 @@ public static class SettingsManager
         Color.black,
     };
 
+    private const string BackgroundColorKey = "Settings.BackgroundColor";
+
+    //The main camera's original clear color.
+    public static readonly Color DefaultBackgroundColor = new(0.18867922f, 0.18867922f, 0.18867922f);
+
+    //Only dark colors, so the white menu text stays readable on every screen.
+    public static readonly Color[] BackgroundColorPresets =
+    {
+        DefaultBackgroundColor,
+        Color.black,
+        new(0.08f, 0.12f, 0.28f),  //Navy
+        new(0.06f, 0.22f, 0.14f),  //Forest
+        new(0.05f, 0.22f, 0.24f),  //Teal
+        new(0.2f, 0.1f, 0.3f),     //Purple
+        new(0.3f, 0.08f, 0.1f),    //Maroon
+    };
+
     //Raised after any setting changes, so open screens can update live.
     public static event Action Changed;
 
     private static bool _loaded;
     private static Color _fontColor;
+    private static Color _backgroundColor;
+
+    [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
+    private static void ApplyOnStart()
+    {
+        Changed -= ApplyBackgroundColor;
+        Changed += ApplyBackgroundColor;
+        ApplyBackgroundColor();
+    }
 
     public static Color FontColor
     {
@@ -44,9 +70,66 @@ public static class SettingsManager
         }
     }
 
+    public static Color BackgroundColor
+    {
+        get
+        {
+            Load();
+            return _backgroundColor;
+        }
+        set
+        {
+            Load();
+            if (SameColor(_backgroundColor, value))
+                return;
+
+            _backgroundColor = value;
+            SaveColor(BackgroundColorKey, value);
+            RaiseChanged();
+        }
+    }
+
+    private static readonly Color[] HighlightFallbacks =
+    {
+        new(1f, 0.8f, 0.2f),   //Gold
+        new(0.3f, 0.75f, 1f),  //Sky blue
+        new(1f, 0.4f, 0.9f),   //Magenta
+    };
+
     //Stands out from the font color: used for the letters being selected and for found words.
+    //Black or white, unless that would vanish into the background (e.g. black on a black background).
     public static Color HighlightColor
-        => Luminance(FontColor) > 0.5f ? Color.black : Color.white;
+    {
+        get
+        {
+            var font = FontColor;
+            var preferred = Luminance(font) > 0.5f ? Color.black : Color.white;
+            if (Readable(preferred, font))
+                return preferred;
+
+            foreach (var color in HighlightFallbacks)
+                if (Readable(color, font))
+                    return color;
+
+            return preferred;
+        }
+    }
+
+    private static bool Readable(Color highlight, Color font)
+        => Mathf.Abs(Luminance(highlight) - Luminance(BackgroundColor)) >= 0.15f
+        && Vector3.Distance(new Vector3(highlight.r, highlight.g, highlight.b), new Vector3(font.r, font.g, font.b)) >= 0.5f;
+
+    //The canvas has no full screen images, so the camera's clear color is the background of every screen.
+    private static void ApplyBackgroundColor()
+    {
+        var camera = Camera.main;
+        if (camera == null)
+            return;
+
+        var color = BackgroundColor;
+        color.a = camera.backgroundColor.a;
+        camera.backgroundColor = color;
+    }
 
     public static void Save()
         => PlayerPrefs.Save();
@@ -68,6 +151,7 @@ public static class SettingsManager
 
         _loaded = true;
         _fontColor = LoadColor(FontColorKey, DefaultFontColor);
+        _backgroundColor = LoadColor(BackgroundColorKey, DefaultBackgroundColor);
     }
 
     private static void RaiseChanged()

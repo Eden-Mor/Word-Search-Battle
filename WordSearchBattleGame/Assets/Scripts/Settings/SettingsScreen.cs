@@ -54,6 +54,11 @@ public class SettingsScreen : MonoBehaviour
                             () => SettingsManager.FontColor,
                             color => SettingsManager.FontColor = color);
 
+        screen.AddText("Background color", 44, 60);
+        screen.AddSwatchRow(SettingsManager.BackgroundColorPresets,
+                            () => SettingsManager.BackgroundColor,
+                            color => SettingsManager.BackgroundColor = color);
+
         screen.Refresh();
         return screen;
     }
