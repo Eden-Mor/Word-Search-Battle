@@ -62,10 +62,6 @@ public class HomeScreen : MonoBehaviour
         RefreshRooms();
     }
 
-    private void OnDisable()
-        //Joining a room: its player list arrives next.
-        => _data._playerList = new();
-
     //---- left column: title, name, start, join by code ----
 
     //The punched holes down the left edge of the page.
@@ -95,7 +91,10 @@ public class HomeScreen : MonoBehaviour
         marker.rectTransform.Place(0f, 76f + 76f * 0.45f, 220f, 76f * 0.43f);
         marker.rectTransform.pivot = new Vector2(0f, 0.5f);
         marker.rectTransform.anchoredPosition = new Vector2(0f, marker.rectTransform.anchoredPosition.y);
-        marker.gameObject.AddComponent<MarkerUnderText>().Target = battle;
+        var follow = marker.gameObject.AddComponent<MarkerUnderText>();
+        follow.Target = battle;
+        follow.LineTop = 76f;
+        follow.LineHeight = 76f;
         battle.transform.SetAsLastSibling();
         battle.rectTransform.Place(8f, 76f, 512f, 76f);
 
@@ -168,6 +167,8 @@ public class HomeScreen : MonoBehaviour
             return;
 
         _data.SetIsPublicRoom(!_private.IsOn);
+        //A new room: its player list arrives once we are in.
+        _data.ChangePlayerList(new());
         _client.CreateRoom();
     }
 
@@ -190,6 +191,7 @@ public class HomeScreen : MonoBehaviour
             return;
 
         _data.SetRoomCode(code);
+        _data.ChangePlayerList(new());
         _client.JoinRoomCode();
     }
 

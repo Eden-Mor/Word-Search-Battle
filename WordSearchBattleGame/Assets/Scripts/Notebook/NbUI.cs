@@ -47,6 +47,11 @@ public static class NbUI
     }
 
     //Places a rect at (x, y) from its parent's top left, w x h, pivot in the centre (so it rotates about its middle).
+    //Where a marker stroke sits behind a line of on-marker text, as fractions of the line from its top. Day uses the
+    //board's band; at night dark ink above the stroke would vanish into the page, so the stroke covers the line.
+    public static (float top, float bottom) MarkerBand(float dayTop, float dayBottom)
+        => NotebookTheme.IsDark ? (0.1f, 0.95f) : (dayTop, dayBottom);
+
     public static RectTransform Place(this RectTransform rect, float x, float y, float w, float h)
     {
         rect.anchorMin = rect.anchorMax = new Vector2(0f, 1f);
@@ -322,24 +327,34 @@ public class DashedBorder : MonoBehaviour
 }
 
 //Keeps a marker stroke as wide as the text it sits under (text can only be measured once TMP is awake and its
-//font is loaded, which is not yet the case while a screen is being built).
+//font is loaded, which is not yet the case while a screen is being built), and on the band of the line that
+//NbUI.MarkerBand gives for the theme. Its rect is anchored top-left with a left-middle pivot.
 public class MarkerUnderText : MonoBehaviour
 {
     public TMPro.TMP_Text Target;
     public float Padding = 16f;
+    //The text's line: top (from the parent's top) and height.
+    public float LineTop;
+    public float LineHeight;
+    //The board's band for this text in Day, as fractions of the line from its top.
+    public float DayTop = 0.45f;
+    public float DayBottom = 0.88f;
 
     private RectTransform _rect;
     private string _measured;
+    private bool? _dark;
 
     private void LateUpdate()
     {
-        if (Target == null || Target.text == _measured)
+        if (Target == null || (Target.text == _measured && _dark == NotebookTheme.IsDark))
             return;
 
         _rect ??= (RectTransform)transform;
         _measured = Target.text;
-        var size = _rect.sizeDelta;
-        size.x = Target.GetPreferredValues(Target.text).x + Padding;
-        _rect.sizeDelta = size;
+        _dark = NotebookTheme.IsDark;
+
+        var (top, bottom) = NbUI.MarkerBand(DayTop, DayBottom);
+        _rect.sizeDelta = new Vector2(Target.GetPreferredValues(Target.text).x + Padding, LineHeight * (bottom - top));
+        _rect.anchoredPosition = new Vector2(_rect.anchoredPosition.x, -(LineTop + LineHeight * (top + bottom) / 2f));
     }
 }

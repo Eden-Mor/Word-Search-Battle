@@ -19,6 +19,14 @@ public static class NotebookSceneMigration
         "GameCanvas/Landing/Play",
         "GameCanvas/Landing/Settings",
         "GameCanvas/Server Select",
+        "GameCanvas/FullScreenButton",
+        "GameCanvas/Room Setup/ColorPickerMenu",
+        "GameCanvas/Room Setup/Ready Button",
+        "GameCanvas/Room Setup/Player List Container",
+        "GameCanvas/Room Setup/Chat",
+        "GameCanvas/Room Setup/GameSettings",
+        "GameCanvas/Room Setup/RoomCode",
+        "GameCanvas/Room Setup/Leave",
     };
 
     // Persistent listeners that call a screen that no longer exists, and what they call now.

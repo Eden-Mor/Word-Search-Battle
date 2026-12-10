@@ -1,10 +1,21 @@
-﻿using System.Collections.Generic;
+﻿using System;
+using System.Collections.Generic;
+using System.Drawing;
 using UnityEngine;
 using UnityEngine.Events;
 using WordSearchBattleShared.Models;
 
 namespace Assets.Scripts.GameData
 {
+    //A word someone found this round, in the order they were found (as far as this client saw them).
+    public struct FoundWord
+    {
+        public string Word;
+        public int PlayerId;
+        public string PlayerName;
+        public KnownColor Color;
+    }
+
     public class GameDataObject : MonoBehaviour
     {
         //NEEDS TO BE CHANGED TO SERIALIZEDOBJECT
@@ -13,7 +24,7 @@ namespace Assets.Scripts.GameData
         [SerializeField] public char[,] _letterGrid;
         [SerializeField] public string _roomCode;
         [SerializeField] public string _playerName;
-        //Whether a room created by this player is listed publicly (set by the Public Room toggle).
+        //Whether a room created by this player is listed publicly (the Private room checkbox on Home).
         [SerializeField] public bool _isPublicRoom = true;
         [SerializeField] public List<PlayerInfo> _playerList = new();
         public UnityEvent<bool> OnServerListChanged;
@@ -21,6 +32,22 @@ namespace Assets.Scripts.GameData
 
         public UnityEvent<string> RoomCodeChanged;
         public List<PublicGameInfo> ServerList { get; set; } = new();
+
+        //Whether we made the current room (so we know if it is public or private).
+        public bool CreatedRoom { get; set; }
+
+        //The theme this player last asked for when starting a round (used if the server does not say which it chose).
+        public string RequestedTheme { get; set; } = string.Empty;
+
+        //The round's theme (server name, e.g. FantasyCreatures). Empty if the server did not say.
+        public string RoundTheme { get; private set; } = string.Empty;
+
+        //This round's finds, oldest first. Cleared when a round starts.
+        public List<FoundWord> FoundWords { get; } = new();
+
+        //A new board arrived: the word list, letters and theme are set and FoundWords is empty.
+        public event Action RoundStarted;
+        public event Action<FoundWord> WordFound;
 
         public void ServerListChanged(bool resultOk, List<PublicGameInfo> serverRes)
         {
@@ -30,7 +57,7 @@ namespace Assets.Scripts.GameData
 
         public void ChangePlayerList(List<PlayerInfo> playerList)
         {
-            _playerList = playerList;
+            _playerList = playerList ?? new();
             OnPlayerListChanged?.Invoke(null, true);
         }
 
@@ -44,6 +71,7 @@ namespace Assets.Scripts.GameData
             {
                 PlayerId = player.PlayerId,
                 PlayerName = player.PlayerName,
+                ColorEnum = KnownColor.Transparent,
             };
 
             _playerList.Add(playerInfo);
@@ -62,14 +90,27 @@ namespace Assets.Scripts.GameData
 
         //A player lost their connection (their seat is kept for a while) or came back.
         public void SetPlayerDisconnected(int playerId, bool disconnected)
+            => UpdatePlayer(playerId, player =>
+            {
+                player.Disconnected = disconnected;
+                return player;
+            });
+
+        //A player picked a marker.
+        public void SetPlayerColor(int playerId, KnownColor color)
+            => UpdatePlayer(playerId, player =>
+            {
+                player.ColorEnum = color;
+                return player;
+            });
+
+        private void UpdatePlayer(int playerId, Func<PlayerInfo, PlayerInfo> change)
         {
             var playerIndex = _playerList.FindIndex(x => x.PlayerId == playerId);
             if (playerIndex < 0)
                 return;
 
-            var player = _playerList[playerIndex];
-            player.Disconnected = disconnected;
-            _playerList[playerIndex] = player;
+            _playerList[playerIndex] = change(_playerList[playerIndex]);
             OnPlayerListChanged?.Invoke(null, true);
         }
 
@@ -84,5 +125,24 @@ namespace Assets.Scripts.GameData
 
         public void SetIsPublicRoom(bool isPublic)
             => _isPublicRoom = isPublic;
+
+        public void StartRound(List<string> wordList, char[,] letterGrid, string theme)
+        {
+            _wordList = wordList ?? new();
+            _letterGrid = letterGrid;
+            RoundTheme = theme ?? string.Empty;
+            FoundWords.Clear();
+            RoundStarted?.Invoke();
+        }
+
+        public void AddFoundWord(FoundWord found)
+        {
+            //A word is found once; the server may repeat it (e.g. after a rejoin).
+            if (FoundWords.Exists(x => x.Word == found.Word))
+                return;
+
+            FoundWords.Add(found);
+            WordFound?.Invoke(found);
+        }
     }
 }

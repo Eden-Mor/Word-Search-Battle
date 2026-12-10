@@ -23,7 +23,6 @@ public class GameBoardLogic
     private WordListManager _wordListManager;
     private GameClient _gameClient;
     private HighlightManager _highlightManager;
-    private ColorPickerManager _colorPickerManager;
 
     public GameBoardLogic(GameView gameView,
                           UserActionEvents userActionEvents,
@@ -32,8 +31,7 @@ public class GameBoardLogic
                           GridManager gridManager,
                           WordListManager wordListManager,
                           GameClient _GameClient,
-                          HighlightManager highlightManager,
-                          ColorPickerManager colorPickerManager)
+                          HighlightManager highlightManager)
     {
         _gameView = gameView;
         _userActionEvents = userActionEvents;
@@ -43,7 +41,6 @@ public class GameBoardLogic
         _wordListManager = wordListManager;
         _gameClient = _GameClient;
         _highlightManager = highlightManager;
-        _colorPickerManager = colorPickerManager;
     }
 
 #endregion
@@ -65,18 +62,12 @@ public class GameBoardLogic
         _gameClient.OnColorPicked = ColorPicked;
         _gameClient.OnGameEnding = item => { if (IsShowingBoard()) _gameView.GameEnding(item.SecondsRemaining); };
         _gameClient.OnGameComplete = result => { if (IsShowingBoard()) GameComplete(result); };
-        _gameClient.OnSocketClose.AddListener(OnSocketClosed); 
     }
 
     //A player who joins while a round is on has no board until the next round starts,
     //so the round's found words, countdown and results are not for them.
     private bool IsShowingBoard()
         => CanvasStateController.Instance().game.activeSelf && _gameDataObject._wordList != null && _gameDataObject._wordList.Count > 0;
-
-    private void OnSocketClosed()
-    {
-        _colorPickerManager?.ClearColors();
-    }
 
 
     private void UserActionEvents_ColorPicked(KnownColor color)
@@ -85,9 +76,10 @@ public class GameBoardLogic
 
     private void ColorPicked(ColorPickerItem item)
     {
-        var isSelf = item.PlayerId == _gameClient.PlayerDetails.PlayerId;
-        _colorPickerManager.ColorChosen(item.NewColor, isSelf);
-        _colorPickerManager.ColorUnChosen(item.OldColor);
+        if (item.PlayerId == _gameClient.PlayerDetails.PlayerId)
+            _gameClient.PlayerDetails.ColorEnum = item.NewColor;
+
+        _gameDataObject.SetPlayerColor(item.PlayerId, item.NewColor);
     }
 
     private void MarkWord(WordItem item, bool playSound)
@@ -117,20 +109,10 @@ public class GameBoardLogic
 
     //Sent only to us when we join: the existing players and the colors they already picked.
     private void PlayerListReceived(PlayerListItem item)
-    {
-        var players = item.PlayerList ?? new();
-        _gameDataObject.ChangePlayerList(players);
-
-        _colorPickerManager.ClearColors();
-        foreach (var player in players)
-            _colorPickerManager.ColorChosen(player.ColorEnum, player.PlayerId == _gameClient.PlayerDetails.PlayerId);
-    }
+        => _gameDataObject.ChangePlayerList(item.PlayerList ?? new());
 
     private void PlayerLeft(PlayerInfo info)
-    {
-        _gameDataObject.RemovePlayer(info);
-        _colorPickerManager.ColorUnChosen(info.ColorEnum);
-    }
+        => _gameDataObject.RemovePlayer(info);
 
     private void GameComplete(EndData result)
     {
@@ -177,9 +159,12 @@ public class GameBoardLogic
 
     private void SetupGameFromString(GameStartItem gameStartInfo)
     {
-        _gameDataObject._wordList = gameStartInfo.WordList;
-        _gameDataObject._letterGrid = GridArrayHelper.ConvertToCharArray(gameStartInfo.LetterGrid, '|');
         _gameDataObject.ChangePlayerList(gameStartInfo.PlayerList);
+        //Servers before the Notebook redesign do not send the theme; the player who started the round knows it.
+        var theme = string.IsNullOrEmpty(gameStartInfo.Theme) ? _gameDataObject.RequestedTheme : gameStartInfo.Theme;
+        _gameDataObject.StartRound(gameStartInfo.WordList,
+                                   GridArrayHelper.ConvertToCharArray(gameStartInfo.LetterGrid, '|'),
+                                   theme);
 
         _gameView.StartGame();
         SetupGame();

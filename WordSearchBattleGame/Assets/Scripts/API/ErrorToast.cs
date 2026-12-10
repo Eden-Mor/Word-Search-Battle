@@ -15,7 +15,8 @@ public class ErrorToast : MonoBehaviour
     private CanvasGroup _group;
     private float _shownAt;
 
-    public static void Show(string message)
+    //The title is shown by the Notebook toast (phase 6); this toast shows the message alone.
+    public static void Show(string message, string title = null)
     {
         if (_instance == null)
             _instance = Create();

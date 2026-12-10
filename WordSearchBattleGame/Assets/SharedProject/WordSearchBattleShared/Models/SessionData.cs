@@ -27,6 +27,8 @@ namespace WordSearchBattleShared.Models
         public List<PlayerInfo> PlayerList;
         //Empty when a round starts; the words found so far when we rejoin mid-round.
         public List<WordItem> FoundWords;
+        //The round's theme (e.g. FantasyCreatures). Empty from servers that do not send it.
+        public string Theme;
     }
 
     [Serializable]

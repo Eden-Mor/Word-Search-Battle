@@ -72,6 +72,9 @@ namespace WordSearchBattleShared.API
 
         public void JoinRoomCode(bool local = false)
         {
+            if (_gameDataObject != null)
+                _gameDataObject.CreatedRoom = false;
+
             this.playerJoinInfo = new()
             {
                 RoomCode = _gameDataObject?._roomCode,
@@ -83,6 +86,9 @@ namespace WordSearchBattleShared.API
 
         public void CreateRoom(bool local = false)
         {
+            if (_gameDataObject != null)
+                _gameDataObject.CreatedRoom = true;
+
             this.playerJoinInfo = new()
             {
                 RoomCode = string.Empty,
@@ -234,7 +240,7 @@ namespace WordSearchBattleShared.API
             Debug.LogWarning($"Could not rejoin room {PlayerDetails.RoomCode}.");
             //A refusal already showed the server's reason.
             if (!attemptRefused)
-                ErrorToast.Show("Could not rejoin the room.");
+                ErrorToast.Show("Could not get back into the room. Join it again with its code.", "Lost the room");
             AbandonSocket();
             reconnecting = null;
             reconnectBanner.Hide();
@@ -363,6 +369,19 @@ namespace WordSearchBattleShared.API
             StartCoroutine(SendData(dataString));
         }
 
+        //What the server refused: joining or making a room, or something once we were in one.
+        private string ErrorTitle()
+        {
+            if (reconnecting != null)
+                return "Lost the room";
+
+            if (hasSeat)
+                return "Something went wrong";
+
+            var code = playerJoinInfo.RoomCode;
+            return string.IsNullOrEmpty(code) ? "Can't start a room" : $"Can't join {code}";
+        }
+
         private void ReadSocketData(string data)
         {
             try
@@ -408,12 +427,18 @@ namespace WordSearchBattleShared.API
             SendGameData(data);
         }
 
+        //Another round with the theme and word count this player last chose.
         public void SendGameStart()
+            => SendGameStart(SettingsManager.RoundTheme, SettingsManager.WordCount);
+
+        //Starts a round for everyone in the room. The server picks a random theme for an unknown one,
+        //and 10 words for a count of 0.
+        public void SendGameStart(string theme, int wordCount)
         {
             GameSettingsItem gameSettings = new()
             {
-                WordCount = 0,
-                Theme = "test"
+                WordCount = wordCount,
+                Theme = theme ?? string.Empty
             };
 
             SessionData sessionData = new()
@@ -446,7 +471,7 @@ namespace WordSearchBattleShared.API
                     //The server sends a reason, e.g. "Room is full.", as a JSON string. It shows over Server Select, where we land.
                     var reason = message.Data?.Trim('"');
                     Debug.LogWarning($"Server error: {reason}");
-                    ErrorToast.Show(string.IsNullOrWhiteSpace(reason) ? "The server closed the connection." : reason);
+                    ErrorToast.Show(string.IsNullOrWhiteSpace(reason) ? "The server closed the connection." : reason, ErrorTitle());
                     //Our rejoin was refused: the rejoin loop gives up.
                     if (reconnecting != null)
                         attemptRefused = true;
