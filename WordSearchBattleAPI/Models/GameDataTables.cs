@@ -19,6 +19,7 @@ namespace WordSearchBattleAPI.Models
         public string? RoomCode { get; set; }
         public string? LetterGrid { get; set; }
         public List<string>? WordList { get; set; }
+        public bool IsPublic { get; set; } = true;
 
     }
 

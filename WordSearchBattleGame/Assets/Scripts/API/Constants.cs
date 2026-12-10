@@ -8,7 +8,7 @@ namespace Assets.Scripts.API
 {
     public static class Constants
     {
-        public const string SERVER_URI = "wordsearchbattle.api.edenmor.com";
+        public const string SERVER_URI = "wordsearch-api.xennso.net";
         public const string LOCAL_SERVER_URI = "localhost:7232";
     }
 }

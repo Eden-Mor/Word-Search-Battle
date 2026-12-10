@@ -1,14 +1,9 @@
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
-using Microsoft.IdentityModel.JsonWebTokens;
-using System.Text;
-using WordSearchBattleAPI.Algorithm;
 using WordSearchBattleAPI.Database;
 using WordSearchBattleAPI.Managers;
-using WordSearchBattleAPI.Models;
 using WordSearchBattleAPI.Services;
-using WordSearchBattleShared.Enums;
 
 namespace WordSearchBattleAPI.Controllers
 {
@@ -19,11 +14,20 @@ namespace WordSearchBattleAPI.Controllers
     {
         [AllowAnonymous]
         [HttpGet(nameof(GetPublicGames), Name = nameof(GetPublicGames))]
-        public ActionResult<Dictionary<string, int>> GetPublicGames()
+        public async Task<ActionResult<Dictionary<string, int>>> GetPublicGames(CancellationToken token)
         {
-            //IN THE FUTURE, MAKE SURE TO PUT PLAYER DATA IN DATABASE, AND GRAB THIS INFO FROM THE DATABASE.
-            var list = gameServerManager.GameSessions.ToDictionary(x => x.Value.Item1.GetRoomCode(), x => x.Value.Item1.GetPlayerCount());
-            return Ok(list);
+            var result = await context.GameSessions
+                                      .Where(x => x.IsPublic && !string.IsNullOrEmpty(x.RoomCode))
+                                      .GroupJoin(context.PlayerGameSessions,
+                                                 gameSession => gameSession.GameSessionId,
+                                                 playerGameSession => playerGameSession.GameSessionId,
+                                                 (gameSession, playerGameSessions) => new
+                                                 {
+                                                     RoomCode = gameSession.RoomCode ?? "",
+                                                     PlayerCount = playerGameSessions.Count()
+                                                 })
+                                      .ToDictionaryAsync(x => x.RoomCode, x => x.PlayerCount, token);
+            return Ok(result);
         }
     }
 }

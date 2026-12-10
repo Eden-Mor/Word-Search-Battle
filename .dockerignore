@@ -29,3 +29,8 @@ README.md
 !.git/config
 !.git/packed-refs
 !.git/refs/heads/**
+# Local secret files and the deployment folder
+jwt-key.txt
+postgres-u.txt
+postgres-p.txt
+deploy

@@ -15,10 +15,10 @@ services:
       POSTGRES_USER_FILE: /run/secrets/postgres-u
       POSTGRES_PASSWORD_FILE: /run/secrets/postgres-p
       POSTGRES_DB: wordsearch
+    # ports:
+      # - 5432:5432
     volumes:
       - word_search_db_data:/var/lib/postgresql/data
-    ports:
-      - 3535:5432
     secrets:
       - postgres-u
       - postgres-p
@@ -32,14 +32,19 @@ services:
     build:
       dockerfile: WordSearchBattleAPI/Dockerfile
       context: .
-    ports:
-      - 2943:8080
     secrets:
       - postgres-u
       - postgres-p
       - jwt-key
     networks:
       - backend
+      - front
+    labels:
+      - traefik.enable=true
+      - traefik.http.routers.wsbapi.rule=Host(`wordsearchbattle.api.edenmor.com`)
+      - traefik.http.routers.wsbapi.entrypoints=websecure
+      - traefik.http.routers.wsbapi.tls.certresolver=letsencrypt
+      - traefik.docker.network=front
       
 secrets:
   postgres-u:
@@ -54,3 +59,5 @@ volumes:
   
 networks:
   backend:
+  front:
+    external: true

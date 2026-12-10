@@ -450,7 +450,7 @@ MonoBehaviour:
   m_GameObject: {fileID: 2921711572003440687}
   m_Enabled: 1
   m_EditorHideFlags: 0
-  m_Script: {fileID: 11500000, guid: 5117160e1d3b2a94192f5da68878cd79, type: 3}
+  m_Script: {fileID: 11500000, guid: 4b4ee850215a4d543afb40c9e6059209, type: 3}
   m_Name: 
   m_EditorClassIdentifier: 
   roomCodeTxt: {fileID: 485376043125458427}

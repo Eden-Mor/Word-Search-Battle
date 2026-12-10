@@ -35,7 +35,7 @@ services.AddCors(options =>
     options.AddPolicy("AllowSpecificOrigin",
         builder =>
         {
-            builder.WithOrigins("https://edenmor.com")
+            builder.WithOrigins("https://edenmor.com", "https://wordsearch.xennso.net")
                    .AllowAnyHeader()
                    .AllowAnyMethod();
         });

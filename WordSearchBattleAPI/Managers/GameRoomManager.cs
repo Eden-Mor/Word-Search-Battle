@@ -1,6 +1,5 @@
 ﻿using System.Text.Json;
 using System.Text;
-using WordSearchBattleAPI.Controllers;
 using WordSearchBattleAPI.Database;
 using WordSearchBattleAPI.Models;
 using System.Net.WebSockets;

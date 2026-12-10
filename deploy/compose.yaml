@@ -1,0 +1,81 @@
+# Word Search Battle API on the serverbox, published through its Cloudflare Tunnel.
+#
+# Deployed from Windows through the docker-serverbox context (see README.md here):
+#
+#   docker --context docker-serverbox compose -f deploy/compose.yaml up -d --build
+#
+# Nothing is published on the server's own ports. The serverbox's tunnel
+# (the `cloudflared` container of the media stack in /opt/media) is on the
+# external `front` network, and its public hostname wordsearch-api.xennso.net
+# points at http://wordsearch-api:8080: this API's alias on that network.
+#
+# Paths under /opt/wordsearch are on the SERVER (file secrets are resolved by the
+# remote daemon). Build contexts are uploaded from this machine.
+
+name: wordsearch
+
+services:
+  db:
+    build: ./db
+    image: wordsearch-db:17
+    restart: unless-stopped
+    shm_size: 128mb
+    environment:
+      POSTGRES_USER_FILE: /run/secrets/postgres-u
+      POSTGRES_PASSWORD_FILE: /run/secrets/postgres-p
+      POSTGRES_DB: wordsearch
+    secrets:
+      - postgres-u
+      - postgres-p
+    volumes:
+      - db-data:/var/lib/postgresql/data
+    networks:
+      - backend
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U \"$$(cat /run/secrets/postgres-u)\" -d wordsearch"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  api:
+    build:
+      context: ..
+      dockerfile: WordSearchBattleAPI/Dockerfile
+    image: wordsearch-api:latest
+    restart: unless-stopped
+    environment:
+      # appsettings.json names the old stack's container; this stack's is "db".
+      Database__DockerDBHost: db
+    secrets:
+      - postgres-u
+      - postgres-p
+      - jwt-key
+    depends_on:
+      db:
+        condition: service_healthy
+    networks:
+      backend:
+      front:
+        # The name the tunnel's public hostname points at. "api" alone would be
+        # ambiguous on a network other stacks share.
+        aliases:
+          - wordsearch-api
+
+secrets:
+  postgres-u:
+    file: /opt/wordsearch/secrets/postgres-u.txt
+  postgres-p:
+    file: /opt/wordsearch/secrets/postgres-p.txt
+  jwt-key:
+    file: /opt/wordsearch/secrets/jwt-key.txt
+
+volumes:
+  db-data:
+
+networks:
+  # The database is reachable only from the API.
+  backend:
+    internal: true
+  # Shared with the serverbox's cloudflared and Traefik (created by the media stack).
+  front:
+    external: true

@@ -37,7 +37,9 @@
                     throw new FileNotFoundException($"Secret file not found - {filePath}", filePath);
 
                 // Read the contents of the file
-                string secret = File.ReadAllText(filePath);
+                // Trimmed: a file written with echo or an editor ends in a newline,
+                // which would otherwise end up inside the connection string.
+                string secret = File.ReadAllText(filePath).Trim();
 
                 return secret;
             }
