@@ -94,6 +94,7 @@ public class GameEndOverlay : MonoBehaviour
         for (var i = seconds; i > 0; i--)
         {
             _countdownText.text = i.ToString();
+            SoundCues.PlayCountdownTick();
 
             //Each number pops in big and shrinks to its normal size.
             for (var t = 0f; t < 1f; t += Time.deltaTime)

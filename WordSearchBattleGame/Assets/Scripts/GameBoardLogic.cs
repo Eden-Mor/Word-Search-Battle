@@ -88,6 +88,7 @@ public class GameBoardLogic
     {
         var player = _gameDataObject._playerList.First(x => x.PlayerId == item.PlayerId);
         _wordListManager.MarkWordCompleted(item.Word, player.PlayerName);
+        SoundCues.PlayWordFound(item.PlayerId == _gameClient.PlayerDetails.PlayerId);
         Position start = new() { X = item.StartX, Y = item.StartY };
 
         var length = item.Word.Length - 1;

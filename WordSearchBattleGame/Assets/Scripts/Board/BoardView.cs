@@ -67,18 +67,21 @@ public class BoardView : GameView
     public override void GameWon(EndData result)
     {
         GameEnd(result);
+        SoundCues.PlayGameOver(won: true);
         _gameWonWinnerText.text = "You win!";
     }
 
     public override void GameLost(EndData result)
     {
         GameEnd(result);
+        SoundCues.PlayGameOver(won: false);
         _gameWonWinnerText.text = $"{result.WinnerNames.FirstOrDefault()} wins!";
     }
 
     public override void GameTie(EndData result)
     {
         GameEnd(result);
+        SoundCues.PlayGameOver(won: false);
         _gameWonWinnerText.text = $"Tie between {string.Join(" and ", result.WinnerNames)}!";
     }
 
