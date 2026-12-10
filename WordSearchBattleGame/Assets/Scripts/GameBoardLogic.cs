@@ -62,6 +62,7 @@ public class GameBoardLogic
         _gameClient.OnPlayerList = PlayerListReceived;
         _gameClient.OnWordComplete = MarkWord;
         _gameClient.OnColorPicked = ColorPicked;
+        _gameClient.OnGameEnding = item => _gameView.GameEnding(item.SecondsRemaining);
         _gameClient.OnSocketClose.AddListener(OnSocketClosed); 
     }
 
@@ -160,6 +161,7 @@ public class GameBoardLogic
         _gameDataObject._letterGrid = GridArrayHelper.ConvertToCharArray(gameStartInfo.LetterGrid, '|');
         _gameDataObject.ChangePlayerList(gameStartInfo.PlayerList);
 
+        _gameView.StartGame();
         SetupGame();
     }
 

@@ -78,6 +78,12 @@ namespace WordSearchBattleShared.Models
         public int PlayerId;
     }
 
+    [Serializable]
+    public struct GameEndingItem
+    {
+        public int SecondsRemaining;
+    }
+
     public struct EndData
     {
         public List<PlayerResultInfo> PlayerResultList;
@@ -100,6 +106,7 @@ namespace WordSearchBattleShared.Models
         ColorChanged = 5,
         PlayerDetails = 6,
         PlayerLeft = 7,
-        PlayerList = 8
+        PlayerList = 8,
+        Ending = 9
     }
 }

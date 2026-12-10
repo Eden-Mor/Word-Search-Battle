@@ -11,6 +11,8 @@ public class BoardView : GameView
     [SerializeField] private GameObject _startGameButton;
     [SerializeField] private TextMeshProUGUI _roomCodeText;
 
+    private GameEndOverlay _gameEndOverlay;
+
     public void Initialize()
     {
         //ResetBoard();
@@ -28,8 +30,10 @@ public class BoardView : GameView
         //{
         //    boardTileView.SetSprite(null);
         //}
-        
-        _startGameButton.gameObject.SetActive(false);
+
+        //The restart button stays visible so the host can restart a round at any time.
+        if (_gameEndOverlay != null)
+            _gameEndOverlay.Hide();
         //_gameWonWinnerText.enabled = false;
         //_currentTurnText.enabled = false;
     }
@@ -37,6 +41,23 @@ public class BoardView : GameView
     public override void StartGame()
     {
         ResetBoard();
+    }
+
+    public override void GameEnding(int seconds)
+    {
+        GetGameEndOverlay().ShowCountdown(seconds);
+    }
+
+    //Created on first use, on top of the Game canvas, using the same font as the restart button.
+    private GameEndOverlay GetGameEndOverlay()
+    {
+        if (_gameEndOverlay == null)
+        {
+            var font = _startGameButton.GetComponentInChildren<TMP_Text>(true)?.font;
+            _gameEndOverlay = GameEndOverlay.Create(CanvasStateController.Instance().game.transform, font);
+        }
+
+        return _gameEndOverlay;
     }
 
 

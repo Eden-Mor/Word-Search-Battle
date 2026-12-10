@@ -17,6 +17,8 @@ namespace WordSearchBattleAPI.Managers
         private SemaphoreSlim pickColorSemaphor = new(1, 1);
         private SemaphoreSlim wordCompleteSemaphor = new(1, 1);
         private CancellationTokenSource gameFinishedCancellationTokenSource = new();
+        private bool gameEnding = false;
+        private const int GameEndingSeconds = 3;
         private int playerIdCounter = 0;
 
         #region Startup
@@ -251,6 +253,10 @@ namespace WordSearchBattleAPI.Managers
         private async Task SendOutGameCompletedAsync(CancellationToken token)
             => await SendDataToUsersAsync(SocketDataType.End, new EndDataItem([.. usersDictionary.Values]), token);
 
+        //Tell players the last word was found and the game ends in a few seconds.
+        private async Task SendOutGameEndingAsync(CancellationToken token)
+            => await SendDataToUsersAsync(SocketDataType.Ending, new GameEndingItem { SecondsRemaining = GameEndingSeconds }, token);
+
         private async Task SendOutWordCompletedAsync(WordItem data, CancellationToken token)
             => await SendDataToUsersAsync(SocketDataType.WordCompleted, data, token);
 
@@ -346,9 +352,14 @@ namespace WordSearchBattleAPI.Managers
                                             .Distinct()
                                             .Count();
 
-                //Wait three seconds to allow players to select any dupes if any
-                if (gameSession.WordList?.Count == distinctWordCount)
-                    _ = WaitAndCallbackAsync(3000, GameFinishedAsync, gameFinishedCancellationTokenSource.Token);
+                //Count down three seconds to allow players to select any dupes if any.
+                //Only once: a dupe found during the countdown must not restart it.
+                if (!gameEnding && gameSession.WordList?.Count == distinctWordCount)
+                {
+                    gameEnding = true;
+                    await SendOutGameEndingAsync(token);
+                    _ = WaitAndCallbackAsync(GameEndingSeconds * 1000, GameFinishedAsync, gameFinishedCancellationTokenSource.Token);
+                }
             }
             finally
             {
@@ -386,9 +397,14 @@ namespace WordSearchBattleAPI.Managers
 
         private async Task StartRequestedAsync(string? data, PlayerResultInfo playerInfo, CancellationToken token)
         {
+            //Only the room master can (re)start. Checked first so another player's request cannot cancel the ending countdown.
+            if (masterPlayerInfo.PlayerName != playerInfo.PlayerName)
+                return;
+
             //if the game was about to be finished, cancel sending out the finished request.
             gameFinishedCancellationTokenSource.Cancel();
             gameFinishedCancellationTokenSource = new();
+            gameEnding = false;
 
             using var scope = serviceProvider.CreateScope();
             var gameContext = scope.ServiceProvider.GetRequiredService<GameContext>();
@@ -399,9 +415,6 @@ namespace WordSearchBattleAPI.Managers
 
             //Delete word data if game is a rerun
             await gameContext.DeleteWordDataAsync(gameSession, token);
-
-            if (masterPlayerInfo.PlayerName != playerInfo.PlayerName)
-                return;
 
             var gameSettings = JsonSerializer.Deserialize<GameSettingsItem>(data ?? string.Empty);
             if (gameSettings == null)

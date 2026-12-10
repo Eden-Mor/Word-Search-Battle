@@ -31,6 +31,11 @@ namespace WordSearchBattleAPI.Models
         public List<PlayerInfo>? PlayerList { get; set; }
     }
 
+    public class GameEndingItem
+    {
+        public int SecondsRemaining { get; set; }
+    }
+
     public class EndDataItem(List<PlayerResultInfo> playerResultInfos)
     {
         public List<PlayerResultInfo> PlayerResultList { get; set; } = playerResultInfos;
@@ -105,5 +110,6 @@ namespace WordSearchBattleAPI.Models
         PlayerDetails = 6,
         PlayerLeft = 7,
         PlayerList = 8,
+        Ending = 9,
     }
 }
