@@ -73,8 +73,8 @@ namespace WordSearchBattleAPI.Managers
 
                 if (!gameSessions.TryGetValue(info.RoomCode, out Tuple<GameRoomManager, CancellationTokenSource>? room))
                 {
-                    ConsoleLog.WriteLine(string.Format("Could not find room {0} for player {1}.", info?.PlayerName, info?.RoomCode));
-                    await webSocket.CloseAsync(WebSocketCloseStatus.InternalServerError, "Could not find room.", CancellationToken.None);
+                    ConsoleLog.WriteLine(string.Format("Could not find room {0} for player {1}.", info.RoomCode, info.PlayerName));
+                    await GameRoomManager.RefuseSocketAsync(webSocket, "Room not found.");
                     return;
                 }
 

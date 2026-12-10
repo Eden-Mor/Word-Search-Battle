@@ -232,6 +232,9 @@ namespace WordSearchBattleShared.API
             }
 
             Debug.LogWarning($"Could not rejoin room {PlayerDetails.RoomCode}.");
+            //A refusal already showed the server's reason.
+            if (!attemptRefused)
+                ErrorToast.Show("Could not rejoin the room.");
             AbandonSocket();
             reconnecting = null;
             reconnectBanner.Hide();
@@ -440,8 +443,10 @@ namespace WordSearchBattleShared.API
                     break;
 
                 case SocketDataType.Error:
-                    //The server sends a reason, e.g. "Room is full.", as a JSON string.
-                    Debug.LogWarning($"Server error: {message.Data?.Trim('"')}");
+                    //The server sends a reason, e.g. "Room is full.", as a JSON string. It shows over Server Select, where we land.
+                    var reason = message.Data?.Trim('"');
+                    Debug.LogWarning($"Server error: {reason}");
+                    ErrorToast.Show(string.IsNullOrWhiteSpace(reason) ? "The server closed the connection." : reason);
                     //Our rejoin was refused: the rejoin loop gives up.
                     if (reconnecting != null)
                         attemptRefused = true;
