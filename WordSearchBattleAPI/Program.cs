@@ -57,6 +57,7 @@ services.AddScoped<IClaimReader, ClaimReaderService>();
 
 services.AddSingleton<IRoomCodeGenerator, RoomCodeGeneratorService>();
 services.AddSingleton<GameServerManager>();
+services.AddHostedService<StaleRoomCleanupService>();
 
 builder.Logging.ClearProviders();
 builder.Logging.AddSimpleConsole(options => options.TimestampFormat = "[HH:mm:ss] ");

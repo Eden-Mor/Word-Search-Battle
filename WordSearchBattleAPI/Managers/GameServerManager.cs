@@ -62,10 +62,8 @@ namespace WordSearchBattleAPI.Managers
                     using var scope = serviceProvider.CreateScope();
                     GameContext _gameContext = scope.ServiceProvider.GetRequiredService<GameContext>();
 
-                    //Room exists in database but not in dictionary, old room was not removed properly, remove it here.
-                    //if (_gameContext.GameSessions.Any(x => x.RoomCode == info.RoomCode))
-                        //await _gameContext.RemoveGameSessionChildrenAsync(_gameContext.GameSessions.First(x => x.RoomCode == info.RoomCode), CancellationToken.None);
-
+                    //The generator never picks a code that still has a row, and StaleRoomCleanupService removes
+                    //the rows a restart left behind, so a new room never shares its code with an old row.
                     _gameContext.GameSessions.Add(new GameSession(GameSessionStatus.WaitingForPlayers, info.RoomCode) { IsPublic = info.IsPublic });
                     await _gameContext.SaveChangesAsync();
 
