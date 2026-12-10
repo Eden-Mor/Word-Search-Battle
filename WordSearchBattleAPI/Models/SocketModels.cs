@@ -104,6 +104,15 @@ namespace WordSearchBattleAPI.Models
         public bool IsPublic { get; set; } = true;
     }
 
+    //One room in the GET WordSearch/GetPublicGames response.
+    public class PublicGameInfo
+    {
+        public string RoomCode { get; set; } = string.Empty;
+        public List<string> PlayerNames { get; set; } = [];
+        public int PlayerCount { get; set; }
+        public int MaxPlayers { get; set; }
+    }
+
     public enum SocketDataType
     {
         Error = 0,

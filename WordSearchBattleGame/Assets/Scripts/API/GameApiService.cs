@@ -5,6 +5,7 @@ using Assets.Scripts.GameData;
 using System;
 using System.Collections.Generic;
 using Newtonsoft.Json;
+using WordSearchBattleShared.Models;
 
 namespace Assets.Scripts.API
 {
@@ -34,14 +35,21 @@ namespace Assets.Scripts.API
             Task<string> task = _apiClient.GetAsync("wordsearch/getpublicgames");
             yield return new WaitUntil(() => task.IsCompleted);
 
-            Dictionary<string, int> serverList = new();
+            List<PublicGameInfo> serverList = new();
 
             bool resultOk = task.Result != null;
 
             if (resultOk)
             {
-                var json = task.Result;
-                serverList = JsonConvert.DeserializeObject<Dictionary<string, int>>(json);
+                try
+                {
+                    serverList = JsonConvert.DeserializeObject<List<PublicGameInfo>>(task.Result) ?? new();
+                }
+                catch (JsonException ex)
+                {
+                    Debug.LogException(ex);
+                    resultOk = false;
+                }
             }
 
             Debug.Log($"Public games data: {task.Result}");

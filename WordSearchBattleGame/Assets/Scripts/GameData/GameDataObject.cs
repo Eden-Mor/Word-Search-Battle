@@ -20,9 +20,9 @@ namespace Assets.Scripts.GameData
         public UnityEvent<PlayerInfo?, bool> OnPlayerListChanged;
 
         public UnityEvent<string> RoomCodeChanged;
-        public Dictionary<string, int> ServerList { get; set; } = new();
+        public List<PublicGameInfo> ServerList { get; set; } = new();
 
-        public void ServerListChanged(bool resultOk, Dictionary<string, int> serverRes)
+        public void ServerListChanged(bool resultOk, List<PublicGameInfo> serverRes)
         {
             ServerList = serverRes;
             OnServerListChanged?.Invoke(resultOk);

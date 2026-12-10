@@ -8,6 +8,7 @@ using System.Collections.Concurrent;
 using System.Drawing;
 using WordSearchBattleShared.Enums;
 using WordSearchBattleAPI.Algorithm;
+using Microsoft.EntityFrameworkCore;
 
 namespace WordSearchBattleAPI.Managers
 {
@@ -16,6 +17,7 @@ namespace WordSearchBattleAPI.Managers
         private readonly ConcurrentDictionary<WebSocket, PlayerResultInfo> usersDictionary = [];
         private SemaphoreSlim pickColorSemaphor = new(1, 1);
         private SemaphoreSlim wordCompleteSemaphor = new(1, 1);
+        private SemaphoreSlim joinSemaphor = new(1, 1);
         private CancellationTokenSource gameFinishedCancellationTokenSource = new();
         private bool gameEnding = false;
         private const int GameEndingSeconds = 3;
@@ -69,23 +71,71 @@ namespace WordSearchBattleAPI.Managers
             if (userInfo.PlayerName == masterPlayerInfo.PlayerName)
                 masterPlayerInfo.PlayerName = usersDictionary.FirstOrDefault().Value.PlayerName;
 
+            //The room's removal above deletes all its player rows, so this is only needed while the room lives on.
+            _ = RemovePlayerGameSessionAsync(userInfo);
             _ = SendOutPlayerLeftAsync(userInfo, CancellationToken.None);
         }
 
 
         public async Task AddClientAsync(WebSocket socket, PlayerResultInfo info, CancellationToken token)
         {
-            info.PlayerId = GetNextPlayerId();
-
-            FindAndReplacePlayerName(info);
-
             //Wait until we are fully connected before sending data to prevent race conditions
             while (socket.State == WebSocketState.Connecting)
                 await Task.Delay(100, token);
 
-            if (!usersDictionary.TryAdd(socket, info))
+            //One join at a time, so two players cannot both take the last seat or the same name.
+            bool roomIsFull = false;
+            await joinSemaphor.WaitAsync(token);
+            try
             {
-                ConsoleLog.WriteLine($"Socket was not added to game session {masterPlayerInfo.RoomCode}.");
+                using var scope = serviceProvider.CreateScope();
+                var gameContext = scope.ServiceProvider.GetRequiredService<GameContext>();
+                var gameSession = gameContext.GameSessions.FirstOrDefault(x => x.RoomCode == masterPlayerInfo.RoomCode);
+                var maxPlayers = gameSession?.MaxPlayers ?? GameSession.DefaultMaxPlayers;
+
+                if (usersDictionary.Count >= maxPlayers)
+                    roomIsFull = true;
+                else
+                {
+                    info.PlayerId = GetNextPlayerId();
+                    FindAndReplacePlayerName(info);
+
+                    if (!usersDictionary.TryAdd(socket, info))
+                    {
+                        ConsoleLog.WriteLine($"Socket was not added to game session {masterPlayerInfo.RoomCode}.");
+                        return;
+                    }
+
+                    //Only the room list reads these rows, so a failure here must not stop the player from playing.
+                    try
+                    {
+                        if (gameSession != null)
+                        {
+                            gameContext.PlayerGameSessions.Add(new PlayerGameSession
+                            {
+                                GameSessionId = gameSession.GameSessionId,
+                                PlayerId = info.PlayerId,
+                                PlayerName = info.PlayerName,
+                            });
+                            await gameContext.SaveChangesAsync(token);
+                        }
+                    }
+                    catch (Exception ex)
+                    {
+                        ConsoleLog.WriteLine($"Could not add player {info.PlayerName} to room {masterPlayerInfo.RoomCode} in the database: {ex.Message}");
+                    }
+                }
+            }
+            finally
+            {
+                joinSemaphor.Release();
+            }
+
+            if (roomIsFull)
+            {
+                ConsoleLog.WriteLine($"Room {masterPlayerInfo.RoomCode} is full, player {info.PlayerName} was turned away.");
+                await SendDataToSocketsAsync(SocketDataType.Error, "Room is full.", [socket], token);
+                await socket.CloseAsync(WebSocketCloseStatus.PolicyViolation, "Room is full.", CancellationToken.None);
                 return;
             }
 
@@ -120,6 +170,24 @@ namespace WordSearchBattleAPI.Managers
             }
         }
         #endregion
+
+        private async Task RemovePlayerGameSessionAsync(PlayerInfo player)
+        {
+            try
+            {
+                using var scope = serviceProvider.CreateScope();
+                var gameContext = scope.ServiceProvider.GetRequiredService<GameContext>();
+
+                await gameContext.PlayerGameSessions
+                                 .Where(x => x.PlayerId == player.PlayerId &&
+                                             gameContext.GameSessions.Any(s => s.GameSessionId == x.GameSessionId && s.RoomCode == masterPlayerInfo.RoomCode))
+                                 .ExecuteDeleteAsync();
+            }
+            catch (Exception ex)
+            {
+                ConsoleLog.WriteLine($"Could not remove player {player.PlayerName} from room {masterPlayerInfo.RoomCode} in the database: {ex.Message}");
+            }
+        }
 
         public int GetNextPlayerId()
         {

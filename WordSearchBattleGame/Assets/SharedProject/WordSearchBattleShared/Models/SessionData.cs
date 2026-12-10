@@ -101,6 +101,16 @@ namespace WordSearchBattleShared.Models
         public bool IsPublic;
     }
 
+    //One room in the GET WordSearch/GetPublicGames response (REST, parsed with Newtonsoft).
+    [Serializable]
+    public struct PublicGameInfo
+    {
+        public string RoomCode;
+        public List<string> PlayerNames;
+        public int PlayerCount;
+        public int MaxPlayers;
+    }
+
     public enum SocketDataType
     {
         Error = 0,

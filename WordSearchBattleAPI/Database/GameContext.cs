@@ -21,9 +21,9 @@ namespace WordSearchBattleAPI.Database
 
         public async Task DeletePlayerGameSessionAsync(GameSession gameSession, CancellationToken cancellationToken)
         {
-            var playerGameSessions = PlayerGameSessions.Where(x => x.GameSessionId == gameSession.GameSessionId);
-            PlayerGameSessions.RemoveRange(playerGameSessions);
-            await SaveChangesAsync(cancellationToken);
+            //A set-based delete: a player leaving at the same moment may already have removed their own row.
+            await PlayerGameSessions.Where(x => x.GameSessionId == gameSession.GameSessionId)
+                                    .ExecuteDeleteAsync(cancellationToken);
         }
 
         public async Task DeleteWordDataAsync(GameSession gameSession, CancellationToken cancellationToken)

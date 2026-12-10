@@ -6,6 +6,8 @@ namespace WordSearchBattleAPI.Models
 {
     public class GameSession
     {
+        public const int DefaultMaxPlayers = 6;
+
         public GameSession() { }
         public GameSession(GameSessionStatus statusCode, string roomCode)
         {
@@ -20,14 +22,18 @@ namespace WordSearchBattleAPI.Models
         public string? LetterGrid { get; set; }
         public List<string>? WordList { get; set; }
         public bool IsPublic { get; set; } = true;
-
+        public int MaxPlayers { get; set; } = DefaultMaxPlayers;
     }
 
+    //One row per player in a live room. Removed when the player leaves or the room is removed.
     public class PlayerGameSession
     {
         [Key]
+        public int PlayerGameSessionId { get; set; }
         public int GameSessionId { get; set; }
+        //The player's id within the room (PlayerInfo.PlayerId), not Player.PlayerId.
         public int PlayerId { get; set; }
+        public string? PlayerName { get; set; }
     }
 
     public class Player

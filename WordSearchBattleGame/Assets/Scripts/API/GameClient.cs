@@ -245,7 +245,8 @@ namespace WordSearchBattleShared.API
                     break;
 
                 case SocketDataType.Error:
-                    Debug.Log("Game Errored!");
+                    //The server sends a reason, e.g. "Room is full.", as a JSON string.
+                    Debug.LogWarning($"Server error: {message.Data?.Trim('"')}");
                     Disconnect();
                     break;
 

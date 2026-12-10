@@ -47,10 +47,10 @@ public class ServerListManager : MonoBehaviour
             return;
         }
      
-        foreach (var keyPair in gameData.ServerList)
+        foreach (var room in gameData.ServerList)
         {
             RoomSelectorController controller = Instantiate(roomSelectPrefab, container.transform);
-            controller.Initialize(keyPair.Key, keyPair.Value, 6, OnJoinClicked);
+            controller.Initialize(room, OnJoinClicked);
         }
     }
 }
