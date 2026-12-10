@@ -13,9 +13,25 @@ namespace Assets.Scripts.Board.Objects
         public int Y { get; set; }
 
         private TextMeshProUGUI textRenderer;
+        private bool highlighted;
 
-        private void Awake() 
+        private void Awake()
             => textRenderer = GetComponent<TextMeshProUGUI>();
+
+        private void OnEnable()
+        {
+            SettingsManager.Changed += ApplyFontColor;
+            ApplyFontColor();
+        }
+
+        private void OnDisable()
+            => SettingsManager.Changed -= ApplyFontColor;
+
+        private void ApplyFontColor()
+        {
+            if (!highlighted)
+                textRenderer.color = SettingsManager.FontColor;
+        }
 
         public void Initialize(int x, int y)
         {
@@ -24,11 +40,17 @@ namespace Assets.Scripts.Board.Objects
             debugX = x; debugY = y;
         }
 
-        public void SetHighlight(Color color) 
-            => textRenderer.color = color;
+        public void SetHighlight(Color color)
+        {
+            highlighted = true;
+            textRenderer.color = color;
+        }
 
-        public void ClearHighlight() 
-            => textRenderer.color = Color.white;
+        public void ClearHighlight()
+        {
+            highlighted = false;
+            textRenderer.color = SettingsManager.FontColor;
+        }
     }
 
 }

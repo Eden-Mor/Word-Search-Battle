@@ -159,7 +159,7 @@ namespace Assets.Scripts.Board
         }
 
         private void HighlightCell(GridCell cell)
-            => cell.SetHighlight(Color.black);
+            => cell.SetHighlight(SettingsManager.HighlightColor);
 
         private void ClearSelection(GridCell startCell, GridCell endCell)
         {

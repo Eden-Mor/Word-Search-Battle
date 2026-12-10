@@ -22,11 +22,20 @@ public class PlayerListManager : MonoBehaviour
     private void OnEnable()
     {
         CreateFromList();
+        SettingsManager.Changed += ApplyFontColor;
     }
 
     private void OnDisable()
     {
+        SettingsManager.Changed -= ApplyFontColor;
         DestroyChildren();
+    }
+
+    private void ApplyFontColor()
+    {
+        foreach (Transform child in _playerListObject.transform)
+            if (child.TryGetComponent<TMP_Text>(out var text))
+                text.color = SettingsManager.FontColor;
     }
 
     private void DestroyChildren()
@@ -73,5 +82,6 @@ public class PlayerListManager : MonoBehaviour
         tmp.text = player.PlayerName;
         tmp.fontSize = 36;
         tmp.alignment = TextAlignmentOptions.Center;
+        tmp.color = SettingsManager.FontColor;
     }
 }

@@ -13,7 +13,18 @@ public class WordListManager : MonoBehaviour
 
 
     private List<string> wordList;
+    private readonly List<TextMeshPro> wordTexts = new();
+    private readonly HashSet<int> foundIndexes = new();
 
+
+    private void OnEnable()
+    {
+        SettingsManager.Changed += ApplyColors;
+        ApplyColors();
+    }
+
+    private void OnDisable()
+        => SettingsManager.Changed -= ApplyColors;
 
     public void PopulateList(List<string> strings)
     {
@@ -22,13 +33,19 @@ public class WordListManager : MonoBehaviour
             Destroy(child.gameObject);
 
         wordList = strings;
+        wordTexts.Clear();
+        foundIndexes.Clear();
 
         // Add new strings
         foreach (string str in strings)
         {
             GameObject newText = Instantiate(textPrefab, rectTrans);
-            newText.GetComponent<TextMeshPro>().text = str;
+            var tmp = newText.GetComponent<TextMeshPro>();
+            tmp.text = str;
+            wordTexts.Add(tmp);
         }
+
+        ApplyColors();
     }
 
     public void MarkWordCompleted(string word, string playerName)
@@ -37,13 +54,20 @@ public class WordListManager : MonoBehaviour
 
         if (index != -1)
         {
-            var gameObject = rectTrans.GetChild(index).gameObject;
+            var tmp = wordTexts[index];
 
-            var tmp = gameObject.GetComponent<TextMeshPro>();
-
-            tmp.color = Color.black;
+            foundIndexes.Add(index);
+            tmp.color = SettingsManager.HighlightColor;
             tmp.text = "(" + playerName + ") " + tmp.text;
         }
+    }
+
+    //Words still to find use the font color; found words use a color that stands out from it.
+    private void ApplyColors()
+    {
+        for (int i = 0; i < wordTexts.Count; i++)
+            if (wordTexts[i] != null)
+                wordTexts[i].color = foundIndexes.Contains(i) ? SettingsManager.HighlightColor : SettingsManager.FontColor;
     }
 
 }
