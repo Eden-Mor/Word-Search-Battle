@@ -53,8 +53,9 @@ namespace WordSearchBattleAPI.Managers
 
         private void RemoveClient(WebSocket client)
         {
-            var userInfo = usersDictionary[client];
-            usersDictionary.TryRemove(client, out _);
+            //A socket can be removed twice (failed send, then the read loop's finally).
+            if (!usersDictionary.TryRemove(client, out var userInfo))
+                return;
 
             if (usersDictionary.IsEmpty)
             {
@@ -90,6 +91,7 @@ namespace WordSearchBattleAPI.Managers
 
             await SendPlayerJoinedDataAsync(info, token);
             await SendPlayerDetails(info, socket, token);
+            await SendPlayerListAsync(socket, token);
             await ReadStreamRecursivelyAsync(socket, info, token);
         }
 
@@ -254,6 +256,10 @@ namespace WordSearchBattleAPI.Managers
 
         private async Task SendPlayerDetails(PlayerInfo info, WebSocket socket, CancellationToken token)
             => await SendDataToUserAsync(SocketDataType.PlayerDetails, info, socket, token);
+
+        //Send the current roster (with colors) to a newly joined player.
+        private async Task SendPlayerListAsync(WebSocket socket, CancellationToken token)
+            => await SendDataToUserAsync(SocketDataType.PlayerList, new PlayerListItem { PlayerList = usersDictionary.Values.Select(x => (PlayerInfo)x).ToList() }, socket, token);
 
         private async Task SendOutColorChangedAsync(ColorPickerItem data, CancellationToken token)
             => await SendDataToUsersAsync(SocketDataType.ColorChanged, data, token);

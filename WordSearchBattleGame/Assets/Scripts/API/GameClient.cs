@@ -23,6 +23,7 @@ namespace WordSearchBattleShared.API
         public Action<WordItem> OnWordComplete;
         public Action<ColorPickerItem> OnColorPicked; 
         public Action<PlayerInfo> OnPlayerLeft;
+        public Action<PlayerListItem> OnPlayerList;
         public Action OnGameComplete;
         public PlayerInfo PlayerDetails = new();
 
@@ -260,6 +261,10 @@ namespace WordSearchBattleShared.API
                 case SocketDataType.PlayerLeft:
                     ReceivedPlayerLeft(message.Data);
                     break;
+
+                case SocketDataType.PlayerList:
+                    ReceivedPlayerList(message.Data);
+                    break;
             }
         }
         private void ReceivedGameComplete(string data)
@@ -298,6 +303,9 @@ namespace WordSearchBattleShared.API
 
         private void ReceivedPlayerJoined(string data)
             => OnPlayerJoined?.Invoke(JsonUtility.FromJson<PlayerJoinedInfo>(data));
+
+        private void ReceivedPlayerList(string data)
+            => OnPlayerList?.Invoke(JsonUtility.FromJson<PlayerListItem>(data));
 
         private void ReceivedPlayerLeft(string data)
             => OnPlayerLeft?.Invoke(JsonUtility.FromJson<PlayerInfo>(data));

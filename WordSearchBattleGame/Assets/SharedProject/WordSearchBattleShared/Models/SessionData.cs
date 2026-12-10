@@ -64,6 +64,12 @@ namespace WordSearchBattleShared.Models
     }
 
     [Serializable]
+    public struct PlayerListItem
+    {
+        public List<PlayerInfo> PlayerList;
+    }
+
+    [Serializable]
     public struct PlayerResultInfo
     {
         public string PlayerName;
@@ -93,6 +99,7 @@ namespace WordSearchBattleShared.Models
         PlayerJoined = 4,
         ColorChanged = 5,
         PlayerDetails = 6,
-        PlayerLeft = 7
+        PlayerLeft = 7,
+        PlayerList = 8
     }
 }

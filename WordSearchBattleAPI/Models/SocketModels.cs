@@ -78,6 +78,11 @@ namespace WordSearchBattleAPI.Models
         }
     }
 
+    public class PlayerListItem
+    {
+        public List<PlayerInfo> PlayerList { get; set; } = [];
+    }
+
     public class PlayerResultInfo : PlayerInfo
     {
         public int WordsCorrect { get; set; } = 0;
@@ -99,5 +104,6 @@ namespace WordSearchBattleAPI.Models
         ColorChanged = 5,
         PlayerDetails = 6,
         PlayerLeft = 7,
+        PlayerList = 8,
     }
 }

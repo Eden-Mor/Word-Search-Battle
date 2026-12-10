@@ -59,6 +59,7 @@ public class GameBoardLogic
         _gameClient.OnGameStart = SetupGameFromString;
         _gameClient.OnPlayerJoined = OnPlayerJoined;
         _gameClient.OnPlayerLeft = PlayerLeft;
+        _gameClient.OnPlayerList = PlayerListReceived;
         _gameClient.OnWordComplete = MarkWord;
         _gameClient.OnColorPicked = ColorPicked;
         _gameClient.OnSocketClose.AddListener(OnSocketClosed); 
@@ -101,6 +102,17 @@ public class GameBoardLogic
     private void OnPlayerJoined(PlayerJoinedInfo info)
     {
         _gameDataObject.AddPlayer(info);
+    }
+
+    //Sent only to us when we join: the existing players and the colors they already picked.
+    private void PlayerListReceived(PlayerListItem item)
+    {
+        var players = item.PlayerList ?? new();
+        _gameDataObject.ChangePlayerList(players);
+
+        _colorPickerManager.ClearColors();
+        foreach (var player in players)
+            _colorPickerManager.ColorChosen(player.ColorEnum, player.PlayerId == _gameClient.PlayerDetails.PlayerId);
     }
 
     private void PlayerLeft(PlayerInfo info)

@@ -34,6 +34,10 @@ namespace Assets.Scripts.GameData
 
         public void AddPlayer(PlayerJoinedInfo player)
         {
+            //Already known (e.g. from the player list sent on join).
+            if (_playerList.Exists(x => x.PlayerId == player.PlayerId))
+                return;
+
             var playerInfo = new PlayerInfo
             {
                 PlayerId = player.PlayerId,

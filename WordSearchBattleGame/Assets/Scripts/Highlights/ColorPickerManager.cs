@@ -66,7 +66,11 @@ namespace WordSearchBattle.Scripts
             if (color == KnownColor.Transparent)
                 return;
 
+            //Colors assigned randomly at game start may not be in the picker.
             var gameObject = transform.Find(color.ToIntString());
+            if (gameObject == null)
+                return;
+
             var pickerController = gameObject.GetComponent<ColorPickerController>();
 
             pickerController.SetOutlineColor(self ? UnityEngine.Color.black : new UnityEngine.Color(255, 165, 0));
@@ -78,6 +82,9 @@ namespace WordSearchBattle.Scripts
                 return;
 
             var gameObject = transform.Find(color.ToIntString());
+            if (gameObject == null)
+                return;
+
             var pickerController = gameObject.GetComponent<ColorPickerController>();
 
             pickerController.SetOutlineColor(UnityEngine.Color.clear);
