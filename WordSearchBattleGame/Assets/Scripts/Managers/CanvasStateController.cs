@@ -7,14 +7,12 @@ public class CanvasStateController : MonoBehaviour
     {
         Landing = 0,
         GameSettings = 1,
-        ServerSelect = 2,
         RoomSetup = 3,
         Game = 4
     }
 
     public GameObject landing;
     public GameObject gameSettings;
-    public GameObject serverSelect;
     public GameObject roomSetup;
     public GameObject game;
 
@@ -41,7 +39,6 @@ public class CanvasStateController : MonoBehaviour
 
         instance.landing.SetActive(state == GameState.Landing);
         instance.gameSettings.SetActive(state == GameState.GameSettings);
-        instance.serverSelect.SetActive(state == GameState.ServerSelect);
         instance.roomSetup.SetActive(state == GameState.RoomSetup);
         instance.game.SetActive(state == GameState.Game);
     }
@@ -61,9 +58,6 @@ public class CanvasStateController : MonoBehaviour
 
     public static void DisplayGameSettings()
         => SetActiveState(GameState.GameSettings);
-
-    public static void DisplayServerSelect()
-        => SetActiveState(GameState.ServerSelect);
 
     public static void DisplayRoomSetup()
         => SetActiveState(GameState.RoomSetup);

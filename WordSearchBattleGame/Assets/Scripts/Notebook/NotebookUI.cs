@@ -1,3 +1,6 @@
+using WordSearchBattleShared.API;
+using Assets.Scripts.API;
+using Assets.Scripts.GameData;
 using UnityEngine;
 using UnityEngine.UI;
 
@@ -30,6 +33,11 @@ public static class NotebookUI
 
         PaperBackground.Create(canvas.transform);
         SettingsScreen.Create(states.gameSettings.transform);
+
+        var client = Object.FindObjectOfType<GameClient>(true);
+        var data = Object.FindObjectOfType<GameDataObject>(true);
+        var api = Object.FindObjectOfType<GameApiService>(true);
+        HomeScreen.Create(states.landing.transform, client, data, api);
     }
 
     //Overlay canvases (toast, reconnect banner) are scaled the same way.

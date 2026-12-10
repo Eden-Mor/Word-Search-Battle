@@ -320,3 +320,26 @@ public class DashedBorder : MonoBehaviour
         _image.sprite = NbSprites.DashedOutline(size.x, size.y, Radius, Thickness, 9f, 6f);
     }
 }
+
+//Keeps a marker stroke as wide as the text it sits under (text can only be measured once TMP is awake and its
+//font is loaded, which is not yet the case while a screen is being built).
+public class MarkerUnderText : MonoBehaviour
+{
+    public TMPro.TMP_Text Target;
+    public float Padding = 16f;
+
+    private RectTransform _rect;
+    private string _measured;
+
+    private void LateUpdate()
+    {
+        if (Target == null || Target.text == _measured)
+            return;
+
+        _rect ??= (RectTransform)transform;
+        _measured = Target.text;
+        var size = _rect.sizeDelta;
+        size.x = Target.GetPreferredValues(Target.text).x + Padding;
+        _rect.sizeDelta = size;
+    }
+}
