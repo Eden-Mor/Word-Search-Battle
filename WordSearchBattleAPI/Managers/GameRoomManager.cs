@@ -250,8 +250,8 @@ namespace WordSearchBattleAPI.Managers
 
 
         //Send the player collection to show counts of word completed and winner.
-        private async Task SendOutGameCompletedAsync(CancellationToken token)
-            => await SendDataToUsersAsync(SocketDataType.End, new EndDataItem([.. usersDictionary.Values]), token);
+        private async Task SendOutGameCompletedAsync(EndDataItem endData, CancellationToken token)
+            => await SendDataToUsersAsync(SocketDataType.End, endData, token);
 
         //Tell players the last word was found and the game ends in a few seconds.
         private async Task SendOutGameEndingAsync(CancellationToken token)
@@ -391,7 +391,25 @@ namespace WordSearchBattleAPI.Managers
             //We can use token here since we delete the word list when we start the room and or the room gets destroyed
             await gameContext.DeleteWordDataAsync(gameSession, token);
 
-            await SendOutGameCompletedAsync(token);
+            var endData = GetGameResults();
+            ConsoleLog.WriteLine($"Game results. Room: '{masterPlayerInfo.RoomCode}', {(endData.IsTie ? "tie between" : "winner")}: {string.Join(", ", endData.WinnerNames)}.");
+
+            await SendOutGameCompletedAsync(endData, token);
+        }
+
+        //The winners are the players who found the most words. More than one winner is a tie.
+        private EndDataItem GetGameResults()
+        {
+            var results = usersDictionary.Values.ToList();
+            var mostWords = results.Count > 0 ? results.Max(x => x.WordsCorrect) : 0;
+            var winners = results.Where(x => x.WordsCorrect == mostWords).ToList();
+
+            return new EndDataItem(results)
+            {
+                WinnerIds = winners.Select(x => x.PlayerId).ToList(),
+                WinnerNames = winners.Select(x => x.PlayerName).ToList(),
+                IsTie = winners.Count > 1,
+            };
         }
 
 

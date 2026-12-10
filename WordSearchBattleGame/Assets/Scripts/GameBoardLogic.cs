@@ -63,6 +63,7 @@ public class GameBoardLogic
         _gameClient.OnWordComplete = MarkWord;
         _gameClient.OnColorPicked = ColorPicked;
         _gameClient.OnGameEnding = item => _gameView.GameEnding(item.SecondsRemaining);
+        _gameClient.OnGameComplete = GameComplete;
         _gameClient.OnSocketClose.AddListener(OnSocketClosed); 
     }
 
@@ -120,6 +121,16 @@ public class GameBoardLogic
     {
         _gameDataObject.RemovePlayer(info);
         _colorPickerManager.ColorUnChosen(info.ColorEnum);
+    }
+
+    private void GameComplete(EndData result)
+    {
+        if (result.IsTie)
+            _gameView.GameTie(result);
+        else if (result.WinnerIds.Contains(_gameClient.PlayerDetails.PlayerId))
+            _gameView.GameWon(result);
+        else
+            _gameView.GameLost(result);
     }
 
     private void CheckWordResult(WordItem value)

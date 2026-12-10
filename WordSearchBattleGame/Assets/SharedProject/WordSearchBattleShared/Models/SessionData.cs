@@ -84,9 +84,13 @@ namespace WordSearchBattleShared.Models
         public int SecondsRemaining;
     }
 
+    [Serializable]
     public struct EndData
     {
         public List<PlayerResultInfo> PlayerResultList;
+        public List<int> WinnerIds;
+        public List<string> WinnerNames;
+        public bool IsTie;
     }
 
     [Serializable]

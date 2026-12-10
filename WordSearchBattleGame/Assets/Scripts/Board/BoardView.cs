@@ -1,8 +1,11 @@
+using Assets.Helpers;
 using System;
 using System.Linq;
+using System.Text;
 using TMPro;
 using UnityEngine;
 using WordSearchBattle.Scripts;
+using WordSearchBattleShared.Models;
 
 [Serializable]
 public class BoardView : GameView
@@ -61,25 +64,49 @@ public class BoardView : GameView
     }
 
 
-    public override void GameWon()
+    public override void GameWon(EndData result)
     {
-        GameEnd();
+        GameEnd(result);
+        _gameWonWinnerText.text = "You win!";
     }
 
-    public override void GameLost()
+    public override void GameLost(EndData result)
     {
-        GameEnd();
+        GameEnd(result);
+        _gameWonWinnerText.text = $"{result.WinnerNames.FirstOrDefault()} wins!";
     }
 
-    public override void GameTie()
+    public override void GameTie(EndData result)
     {
-        GameEnd();
-        _gameWonWinnerText.text = "Game Tie!";
+        GameEnd(result);
+        _gameWonWinnerText.text = $"Tie between {string.Join(" and ", result.WinnerNames)}!";
     }
 
-    private void GameEnd()
+    private void GameEnd(EndData result)
     {
+        var overlay = GetGameEndOverlay();
+
+        //Not assigned in the scene: announce the winner on the end overlay.
+        if (_gameWonWinnerText == null)
+            _gameWonWinnerText = overlay.TitleText;
+
+        overlay.ShowResults(GetPlayerResultsText(result));
+
         _startGameButton.gameObject.SetActive(true);
         _gameWonWinnerText.enabled = true;
+    }
+
+    //One line per player, most words first, with the name in the player's color.
+    private static string GetPlayerResultsText(EndData result)
+    {
+        var sb = new StringBuilder();
+        foreach (var player in result.PlayerResultList.OrderByDescending(x => x.WordsCorrect))
+        {
+            var color = ColorUtility.ToHtmlStringRGB(System.Drawing.Color.FromKnownColor(player.ColorEnum).ToUnityColor());
+            var words = player.WordsCorrect == 1 ? "word" : "words";
+            sb.AppendLine($"<color=#{color}>{player.PlayerName}</color>  {player.WordsCorrect} {words}");
+        }
+
+        return sb.ToString();
     }
 }

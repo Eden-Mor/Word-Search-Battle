@@ -1,5 +1,6 @@
 using System;
 using System.Drawing;
+using WordSearchBattleShared.Models;
 
 namespace WordSearchBattle.Scripts
 {
@@ -15,8 +16,8 @@ namespace WordSearchBattle.Scripts
         public abstract void AddPlayerJoinedText(string text);
         public abstract void StartGame();
         public abstract void GameEnding(int seconds);
-        public abstract void GameLost();
-        public abstract void GameTie();
-        public abstract void GameWon();
+        public abstract void GameLost(EndData result);
+        public abstract void GameTie(EndData result);
+        public abstract void GameWon(EndData result);
     }
 }

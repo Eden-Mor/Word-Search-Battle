@@ -25,7 +25,7 @@ namespace WordSearchBattleShared.API
         public Action<PlayerInfo> OnPlayerLeft;
         public Action<PlayerListItem> OnPlayerList;
         public Action<GameEndingItem> OnGameEnding;
-        public Action OnGameComplete;
+        public Action<EndData> OnGameComplete;
         public PlayerInfo PlayerDetails = new();
 
         [SerializeField]
@@ -277,17 +277,9 @@ namespace WordSearchBattleShared.API
             //https://discussions.unity.com/t/how-to-deserialize-json-data-into-list/185912/2
 
             var result = JsonUtility.FromJson<EndData>(data);
-            var mostWordCount = result.PlayerResultList.Max(x => x.WordsCorrect);
-            var players = result.PlayerResultList.Where(x => x.WordsCorrect == mostWordCount);
+            Debug.Log((result.IsTie ? "Tie between " : "Winner: ") + string.Join(", ", result.WinnerNames));
 
-            var winText = "won!";
-            if (players.Count() > 1)
-                winText = "tied!";
-
-            foreach (var player in players)
-                Debug.Log(player.PlayerName + " got " + mostWordCount + " words correct and " + winText);
-
-            OnGameComplete?.Invoke();
+            OnGameComplete?.Invoke(result);
         }
 
         private void ReceivedGameEnding(string data)

@@ -39,6 +39,9 @@ namespace WordSearchBattleAPI.Models
     public class EndDataItem(List<PlayerResultInfo> playerResultInfos)
     {
         public List<PlayerResultInfo> PlayerResultList { get; set; } = playerResultInfos;
+        public List<int> WinnerIds { get; set; } = [];
+        public List<string> WinnerNames { get; set; } = [];
+        public bool IsTie { get; set; }
     }
 
     public class WordItem
