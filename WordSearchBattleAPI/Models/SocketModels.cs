@@ -31,6 +31,8 @@ namespace WordSearchBattleAPI.Models
         public List<PlayerInfo>? PlayerList { get; set; }
         //Words already found this round. Empty when a round starts; filled when a player rejoins mid-round so they can redraw the highlights.
         public List<WordItem> FoundWords { get; set; } = [];
+        //The round's theme, as in DataWords.xml (e.g. FantasyCreatures), for the players' headers.
+        public string? Theme { get; set; }
     }
 
     public class GameEndingItem

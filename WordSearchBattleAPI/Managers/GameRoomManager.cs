@@ -1,4 +1,5 @@
-﻿using System.Text.Json;
+﻿using WordSearchBattleShared.Global;
+using System.Text.Json;
 using System.Text;
 using WordSearchBattleAPI.Database;
 using WordSearchBattleAPI.Models;
@@ -40,6 +41,8 @@ namespace WordSearchBattleAPI.Managers
         private readonly List<WordItem> foundWords = [];
         private readonly object foundWordsLock = new();
         private EndDataItem? lastEndData;
+        //The theme of the round being played, sent again to players who rejoin mid-round.
+        private string? roundTheme;
 
         private SemaphoreSlim pickColorSemaphor = new(1, 1);
         private SemaphoreSlim wordCompleteSemaphor = new(1, 1);
@@ -577,6 +580,7 @@ namespace WordSearchBattleAPI.Managers
                     LetterGrid = gameSession.LetterGrid,
                     PlayerList = Players.Select(x => (PlayerInfo)x).ToList(),
                     FoundWords = wordsFound,
+                    Theme = roundTheme,
                 }, socket, token);
             }
             else if (gameSession.GameSessionStatusCode == GameSessionStatus.Completed && lastEndData != null)
@@ -778,12 +782,21 @@ namespace WordSearchBattleAPI.Managers
         }
 
 
+        //A player who has not picked a marker gets a free one of the six. Only if all six are taken (more players than
+        //markers) does it fall back to any colour.
         private void AssignRandomPlayerColors()
         {
             var playersWithNoColor = Players.Where(x => x.ColorEnum == KnownColor.Transparent).ToList();
 
             foreach (var player in playersWithNoColor)
             {
+                var freeMarkers = MarkerColors.All.Where(color => !Players.Any(x => x.ColorEnum == color)).ToList();
+                if (freeMarkers.Count > 0)
+                {
+                    player.ColorEnum = freeMarkers[Random.Shared.Next(freeMarkers.Count)];
+                    continue;
+                }
+
                 while (true)
                 {
                     var randomColor = Random.Shared.Next((int)KnownColor.AliceBlue, (int)KnownColor.RebeccaPurple);
@@ -828,6 +841,7 @@ namespace WordSearchBattleAPI.Managers
 
                 WordSearch wordSearch = new();
                 wordSearch.HandleSetupWords(gameSettings.Theme, gameSettings.WordCount);
+                roundTheme = gameSettings.Theme;
                 wordSearch.HandleSetupGrid();
 
                 gameSession.WordList = [.. wordSearch.Words];
@@ -840,6 +854,7 @@ namespace WordSearchBattleAPI.Managers
                     WordList = gameSession.WordList,
                     LetterGrid = gameSession.LetterGrid,
                     PlayerList = Players.Select(x => (PlayerInfo)x).ToList(),
+                    Theme = gameSettings.Theme,
                 };
 
                 gameSession.GameSessionStatusCode = GameSessionStatus.InProgress;
