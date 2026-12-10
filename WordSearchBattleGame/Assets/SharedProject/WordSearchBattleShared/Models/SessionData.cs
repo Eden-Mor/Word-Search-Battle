@@ -98,6 +98,7 @@ namespace WordSearchBattleShared.Models
     {
         public string PlayerName;
         public string RoomCode;
+        public bool IsPublic;
     }
 
     public enum SocketDataType

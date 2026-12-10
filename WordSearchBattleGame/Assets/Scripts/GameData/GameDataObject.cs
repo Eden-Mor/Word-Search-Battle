@@ -13,6 +13,8 @@ namespace Assets.Scripts.GameData
         [SerializeField] public char[,] _letterGrid;
         [SerializeField] public string _roomCode;
         [SerializeField] public string _playerName;
+        //Whether a room created by this player is listed publicly (set by the Public Room toggle).
+        [SerializeField] public bool _isPublicRoom = true;
         [SerializeField] public List<PlayerInfo> _playerList = new();
         public UnityEvent<bool> OnServerListChanged;
         public UnityEvent<PlayerInfo?, bool> OnPlayerListChanged;
@@ -66,5 +68,8 @@ namespace Assets.Scripts.GameData
 
         public void SetPlayerName(string playerName)
             => _playerName = playerName;
+
+        public void SetIsPublicRoom(bool isPublic)
+            => _isPublicRoom = isPublic;
     }
 }

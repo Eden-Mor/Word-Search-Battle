@@ -54,7 +54,8 @@ namespace WordSearchBattleShared.API
             this.playerJoinInfo = new()
             {
                 RoomCode = _gameDataObject?._roomCode,
-                PlayerName = string.IsNullOrEmpty(_gameDataObject?._playerName) ? "default" : _gameDataObject?._playerName
+                PlayerName = string.IsNullOrEmpty(_gameDataObject?._playerName) ? "default" : _gameDataObject?._playerName,
+                IsPublic = true //Ignored by the server when joining an existing room.
             };
             ConnectToServer(local);
         }
@@ -64,7 +65,8 @@ namespace WordSearchBattleShared.API
             this.playerJoinInfo = new()
             {
                 RoomCode = string.Empty,
-                PlayerName = string.IsNullOrEmpty(_gameDataObject?._playerName) ? "default" : _gameDataObject?._playerName
+                PlayerName = string.IsNullOrEmpty(_gameDataObject?._playerName) ? "default" : _gameDataObject?._playerName,
+                IsPublic = _gameDataObject == null || _gameDataObject._isPublicRoom
             };
             ConnectToServer(local);
         }

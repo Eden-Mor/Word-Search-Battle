@@ -100,6 +100,8 @@ namespace WordSearchBattleAPI.Models
     {
         public string? PlayerName { get; set; }
         public string? RoomCode { get; set; }
+        //Only used when creating a room (no room code). Public rooms are listed by GetPublicGames; private ones are joined by code only.
+        public bool IsPublic { get; set; } = true;
     }
 
     public enum SocketDataType

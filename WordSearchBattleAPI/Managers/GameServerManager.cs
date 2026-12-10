@@ -43,7 +43,7 @@ namespace WordSearchBattleAPI.Managers
                 if (string.IsNullOrWhiteSpace(info.RoomCode))
                 {
                     info.RoomCode = await roomGen.GenerateUniqueCodeAsync(cancelTokenSource.Token);
-                    ConsoleLog.WriteLine("Room created: " + info.RoomCode);
+                    ConsoleLog.WriteLine($"Room created: {info.RoomCode} ({(info.IsPublic ? "public" : "private")}).");
 
                     using var scope = serviceProvider.CreateScope();
                     GameContext _gameContext = scope.ServiceProvider.GetRequiredService<GameContext>();
@@ -52,7 +52,7 @@ namespace WordSearchBattleAPI.Managers
                     //if (_gameContext.GameSessions.Any(x => x.RoomCode == info.RoomCode))
                         //await _gameContext.RemoveGameSessionChildrenAsync(_gameContext.GameSessions.First(x => x.RoomCode == info.RoomCode), CancellationToken.None);
 
-                    _gameContext.GameSessions.Add(new GameSession(GameSessionStatus.WaitingForPlayers, info.RoomCode));
+                    _gameContext.GameSessions.Add(new GameSession(GameSessionStatus.WaitingForPlayers, info.RoomCode) { IsPublic = info.IsPublic });
                     await _gameContext.SaveChangesAsync();
 
                     gameSessions[info.RoomCode] = new(new GameRoomManager(info, RemoveRoomAsync, serviceProvider), cancelTokenSource);
