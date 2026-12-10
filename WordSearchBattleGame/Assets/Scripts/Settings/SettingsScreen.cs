@@ -5,244 +5,249 @@ using UnityEngine;
 using UnityEngine.EventSystems;
 using UnityEngine.UI;
 
-//Built at runtime inside the Game Settings canvas, above its close button.
+//The Settings screen (board NotebookSettings): the paper (Day, Night, Match my device) and the sound.
+//Built at runtime inside the Game Settings canvas state.
 public class SettingsScreen : MonoBehaviour
 {
-    private const float SwatchSize = 90;
-
-    private TMP_FontAsset _font;
-    private readonly List<TMP_Text> _texts = new();
     private readonly List<Action> _refreshers = new();
-
-    [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
-    private static void CreateInScene()
-    {
-        if (!CanvasStateController.Exists())
-            return;
-
-        var canvas = CanvasStateController.Instance().gameSettings;
-        if (canvas == null || canvas.GetComponentInChildren<SettingsScreen>(true) != null)
-            return;
-
-        Create(canvas.transform);
-    }
 
     public static SettingsScreen Create(Transform parent)
     {
-        var root = NewRect("SettingsScreen", parent);
-        root.anchorMin = Vector2.zero;
-        root.anchorMax = Vector2.one;
-        //Leaves room for the close button at the bottom of the canvas.
-        root.offsetMin = new Vector2(240, 220);
-        root.offsetMax = new Vector2(-240, -40);
+        var page = NbUI.Page(parent, "SettingsScreen");
+        var screen = page.gameObject.AddComponent<SettingsScreen>();
 
-        var screen = root.gameObject.AddComponent<SettingsScreen>();
-        //Same font as the close button.
-        screen._font = parent.GetComponentInChildren<TMP_Text>(true)?.font;
+        //Header: ← Back, Settings.
+        NbUI.Button(page, "Back", NbButtonStyle.Secondary, 18f, radius: 10f).WithBackArrow()
+            .OnClick(CanvasStateController.DisplayLanding)
+            .Rect.Place(120f, 57f, 108f, 44f);
+        NbUI.Text(page, "Settings", NbFont.HandBold, 52f, Tok.Ink, TextAlignmentOptions.MidlineLeft, "Title")
+            .rectTransform.Place(252f, 40f, 400f, 78f);
 
-        var layout = root.gameObject.AddComponent<VerticalLayoutGroup>();
-        layout.childAlignment = TextAnchor.UpperCenter;
-        layout.spacing = 16;
-        layout.childControlWidth = true;
-        layout.childControlHeight = true;
-        layout.childForceExpandWidth = true;
-        layout.childForceExpandHeight = false;
-
-        screen.AddText("Settings", 80, 110).fontStyle = FontStyles.Bold;
-
-        screen.AddText("Font color", 44, 60);
-        screen.AddSwatchRow(SettingsManager.FontColorPresets,
-                            () => SettingsManager.FontColor,
-                            color => SettingsManager.FontColor = color);
-
-        screen.AddText("Background color", 44, 60);
-        screen.AddSwatchRow(SettingsManager.BackgroundColorPresets,
-                            () => SettingsManager.BackgroundColor,
-                            color => SettingsManager.BackgroundColor = color);
-
-        screen.AddText("Sound", 44, 60);
-        screen.AddVolumeRow();
-
-        screen.Refresh();
+        screen.BuildPaper(page);
+        screen.BuildSound(page);
         return screen;
     }
 
     private void OnEnable()
     {
         SettingsManager.Changed += Refresh;
+        NotebookTheme.Changed += Refresh;
         Refresh();
     }
 
     private void OnDisable()
     {
         SettingsManager.Changed -= Refresh;
+        NotebookTheme.Changed -= Refresh;
         SettingsManager.Save();
     }
 
     private void Refresh()
     {
-        foreach (var text in _texts)
-            text.color = SettingsManager.FontColor;
-
         foreach (var refresh in _refreshers)
             refresh();
     }
 
-    private TextMeshProUGUI AddText(string value, float fontSize, float height)
+    //---- Paper ----
+
+    private void BuildPaper(RectTransform page)
     {
-        var text = CreateText(value, transform, fontSize);
-        text.gameObject.AddComponent<LayoutElement>().preferredHeight = height;
-        return text;
+        NbUI.Text(page, "Paper", NbFont.HandBold, 30f, Tok.Ink, TextAlignmentOptions.MidlineLeft, "PaperHeading")
+            .rectTransform.Place(120f, 146f, 300f, 45f);
+
+        AddPaperCard(page, 120f, ThemeMode.Day, "Day", "White graph paper, dark ink.");
+        AddPaperCard(page, 336f, ThemeMode.Night, "Night", "Navy paper, pale ink. Easy on the eyes.");
+        AddPaperCard(page, 552f, ThemeMode.MatchDevice, "Match my device", "Follows the system light or dark setting.");
+
+        var note = NbUI.Text(page, "Player marker colours stay the same on both papers, so everyone still knows whose find is whose.",
+                             NbFont.Hand, 19f, Tok.Muted, TextAlignmentOptions.TopLeft, "Note");
+        note.enableWordWrapping = true;
+        note.rectTransform.Place(120f, 506f, 628f, 64f);
     }
 
-    //Every text on this screen follows the font color.
-    private TextMeshProUGUI CreateText(string value, Transform parent, float fontSize)
+    private void AddPaperCard(RectTransform page, float x, ThemeMode mode, string name, string note)
     {
-        var rect = NewRect(value, parent);
-        var text = rect.gameObject.AddComponent<TextMeshProUGUI>();
-        if (_font != null)
-            text.font = _font;
+        const float w = 196f, h = 278f;
+        var root = NbUI.Rect(name, page).Place(x, 207f, w, h);
 
-        text.text = value;
-        text.fontSize = fontSize;
-        text.alignment = TextAlignmentOptions.Center;
-        text.raycastTarget = false;
-        _texts.Add(text);
-        return text;
-    }
+        NbUI.Image(root, "Shadow", NbSprites.Rounded(10f), Tok.Shadow).rectTransform.Stretch(4f, 5f, -4f, -5f);
+        NbUI.Image(root, "Fill", NbSprites.Rounded(10f), Tok.Card).rectTransform.Stretch();
+        var border = NbUI.Image(root, "Border", NbSprites.RoundedOutline(10f, 2f), Tok.Border);
+        border.rectTransform.Stretch();
+        var ring = NbUI.Image(root, "Selected", NbSprites.RoundedOutline(10f, 3f), Tok.Pen);
+        ring.rectTransform.Stretch();
 
-    private RectTransform AddRow(string name, float height, float spacing)
-    {
-        var row = NewRect(name, transform);
-        row.gameObject.AddComponent<LayoutElement>().preferredHeight = height;
+        var preview = NbUI.Rect("Preview", root).Place(14f, 14f, w - 28f, 150f);
+        BuildPreview(preview, mode);
 
-        var layout = row.gameObject.AddComponent<HorizontalLayoutGroup>();
-        layout.childAlignment = TextAnchor.MiddleCenter;
-        layout.spacing = spacing;
-        layout.childControlWidth = false;
-        layout.childControlHeight = false;
-        layout.childForceExpandWidth = false;
-        layout.childForceExpandHeight = false;
-        return row;
-    }
+        NbUI.Text(root, name, NbFont.HandBold, 22f, Tok.Ink, TextAlignmentOptions.MidlineLeft, "Name")
+            .rectTransform.Place(14f, 172f, w - 28f, 34f);
+        var noteText = NbUI.Text(root, note, NbFont.Sans, 14f, Tok.Muted, TextAlignmentOptions.TopLeft, "Note");
+        noteText.enableWordWrapping = true;
+        noteText.lineSpacing = 6f;
+        noteText.rectTransform.Place(14f, 210f, w - 28f, 56f);
 
-    //One square button per preset. The chosen one gets a white and black frame.
-    private void AddSwatchRow(Color[] presets, Func<Color> getColor, Action<Color> setColor)
-    {
-        var row = AddRow("Swatches", SwatchSize + 10, 18);
+        var hit = root.gameObject.AddComponent<Image>();
+        hit.color = Color.clear;
+        var button = root.gameObject.AddComponent<Button>();
+        button.transition = Selectable.Transition.None;
+        button.targetGraphic = hit;
+        button.onClick.AddListener(() => NotebookTheme.Mode = mode);
 
-        foreach (var preset in presets)
+        _refreshers.Add(() =>
         {
-            var color = preset;
-
-            var swatch = NewRect("Swatch", row);
-            swatch.sizeDelta = Vector2.one * SwatchSize;
-            var frame = swatch.gameObject.AddComponent<Image>();
-
-            var gap = NewRect("Gap", swatch);
-            Inset(gap, 5);
-            var gapImage = gap.gameObject.AddComponent<Image>();
-            gapImage.color = Color.black;
-            gapImage.raycastTarget = false;
-
-            var fill = NewRect("Color", swatch);
-            Inset(fill, 9);
-            var fillImage = fill.gameObject.AddComponent<Image>();
-            fillImage.color = color;
-            fillImage.raycastTarget = false;
-
-            var button = swatch.gameObject.AddComponent<Button>();
-            button.transition = Selectable.Transition.None;
-            button.targetGraphic = frame;
-            button.onClick.AddListener(() => setColor(color));
-
-            _refreshers.Add(() =>
-            {
-                var selected = SettingsManager.SameColor(getColor(), color);
-                frame.color = selected ? Color.white : Color.clear;
-                gapImage.enabled = selected;
-            });
-        }
+            var selected = NotebookTheme.Mode == mode;
+            ring.enabled = selected;
+            border.enabled = !selected;
+        });
     }
 
-    //A volume slider, the volume in percent, and a mute toggle.
-    private void AddVolumeRow()
+    //A small page in that paper's colours: grid, margin, a marker stroke, two lines of ink and a box.
+    private static void BuildPreview(RectTransform preview, ThemeMode mode)
     {
-        var row = AddRow("Volume", 80, 30);
+        var day = NotebookTheme.Day;
+        var night = NotebookTheme.Night;
+        var palette = mode == ThemeMode.Night ? night : day;
 
-        var sliderObject = DefaultControls.CreateSlider(new DefaultControls.Resources());
-        sliderObject.name = "VolumeSlider";
-        var sliderRect = sliderObject.GetComponent<RectTransform>();
-        sliderRect.SetParent(row, false);
-        sliderRect.sizeDelta = new Vector2(560, 40);
+        NbUI.Image(preview, "Paper", NbSprites.Rounded(6f), palette[Tok.Paper]).rectTransform.Stretch();
 
-        var slider = sliderObject.GetComponent<Slider>();
-        slider.minValue = 0f;
-        slider.maxValue = 1f;
-        slider.SetValueWithoutNotify(SettingsManager.Volume);
-        slider.onValueChanged.AddListener(value => SettingsManager.Volume = value);
-        slider.handleRect.sizeDelta = new Vector2(30, 0);
-        sliderObject.transform.Find("Background").GetComponent<Image>().color = new Color(0f, 0f, 0f, 0.5f);
-        var fill = slider.fillRect.GetComponent<Image>();
+        if (mode == ThemeMode.MatchDevice)
+        {
+            var dark = NbUI.Image(preview, "NightHalf", NbSprites.DiagonalHalf(), night[Tok.Paper]);
+            dark.rectTransform.Stretch(1.5f, 1.5f, 1.5f, 1.5f);
+        }
+        else
+        {
+            var grid = NbUI.Rect("Grid", preview).Stretch(1.5f, 1.5f, 1.5f, 1.5f).gameObject.AddComponent<RawImage>();
+            grid.texture = NbSprites.GridTile(palette[Tok.Paper], palette[Tok.Grid], 14);
+            grid.uvRect = new Rect(0f, 0f, 165f / 14f, 147f / 14f);
+            grid.raycastTarget = false;
+        }
 
-        //The volume is saved once the drag ends, not on every frame of it.
-        var trigger = sliderObject.AddComponent<EventTrigger>();
-        var pointerUp = new EventTrigger.Entry { eventID = EventTriggerType.PointerUp };
-        pointerUp.callback.AddListener(_ => SettingsManager.Save());
-        trigger.triggers.Add(pointerUp);
+        var ink = mode == ThemeMode.MatchDevice ? day[Tok.Muted] : palette[Tok.Ink];
+        NbUI.Image(preview, "Margin", null, palette[Tok.Margin]).rectTransform.Place(22f, 0f, 2f, 150f);
+        NbUI.Image(preview, "Marker", NbSprites.Rounded(3f), NbUI.WithAlpha(NbButton.Yellow, 0.85f)).rectTransform.Place(36f, 30f, 110f, 14f);
+        NbUI.Image(preview, "Line1", NbSprites.Rounded(2f), NbUI.WithAlpha(ink, 0.8f)).rectTransform.Place(36f, 58f, 120f, 8f);
+        NbUI.Image(preview, "Line2", NbSprites.Rounded(2f), NbUI.WithAlpha(ink, 0.5f)).rectTransform.Place(36f, 76f, 96f, 8f);
+        NbUI.Image(preview, "Box", NbSprites.RoundedOutline(4f, 2f), ink).rectTransform.Place(36f, 104f, 70f, 20f);
+        NbUI.Image(preview, "Edge", NbSprites.RoundedOutline(6f, 1.5f), Tok.Rule).rectTransform.Stretch();
+    }
 
-        var percent = CreateText("VolumePercent", row, 40);
-        percent.rectTransform.sizeDelta = new Vector2(130, 60);
+    //---- Sound ----
 
-        var toggleRect = NewRect("Mute", row);
-        toggleRect.sizeDelta = new Vector2(200, 60);
+    private void BuildSound(RectTransform page)
+    {
+        const float x = 796f, y = 146f, w = 420f, h = 330f;
+        var card = NbUI.Card(page, "Sound", 6f, new Vector2(5f, 6f)).Place(x, y, w, h);
 
-        var box = NewRect("Box", toggleRect);
-        box.anchorMin = box.anchorMax = box.pivot = new Vector2(0f, 0.5f);
-        box.sizeDelta = new Vector2(50, 50);
-        var boxImage = box.gameObject.AddComponent<Image>();
+        NbUI.Text(card, "Sound", NbFont.HandBold, 30f, Tok.Ink, TextAlignmentOptions.MidlineLeft, "Heading")
+            .rectTransform.Place(30f, 26f, w - 60f, 45f);
 
-        var check = NewRect("Check", box);
-        Inset(check, 10);
-        var checkImage = check.gameObject.AddComponent<Image>();
-        checkImage.color = new Color(0.15f, 0.15f, 0.15f);
-        checkImage.raycastTarget = false;
+        NbUI.Text(card, "Volume", NbFont.Hand, 22f, Tok.Ink, TextAlignmentOptions.MidlineLeft, "VolumeLabel")
+            .rectTransform.Place(30f, 93f, 200f, 33f);
+        var percent = NbUI.Text(card, "80%", NbFont.MonoBold, 18f, Tok.Muted, TextAlignmentOptions.MidlineRight, "VolumePercent");
+        percent.rectTransform.Place(w - 30f - 120f, 93f, 120f, 33f);
 
-        var label = CreateText("Mute", toggleRect, 40);
-        label.alignment = TextAlignmentOptions.Left;
-        label.raycastTarget = true; //Clicking the word toggles it too.
-        label.rectTransform.anchorMin = Vector2.zero;
-        label.rectTransform.anchorMax = Vector2.one;
-        label.rectTransform.offsetMin = new Vector2(66, 0);
-        label.rectTransform.offsetMax = Vector2.zero;
+        var slider = BuildSlider(card);
+        ((RectTransform)slider.transform).Place(30f, 138f, w - 60f, 44f);
 
-        var toggle = toggleRect.gameObject.AddComponent<Toggle>();
-        toggle.targetGraphic = boxImage;
-        toggle.graphic = checkImage;
-        toggle.SetIsOnWithoutNotify(SettingsManager.Muted);
-        toggle.onValueChanged.AddListener(muted => SettingsManager.Muted = muted);
+        var mute = NbUI.Checkbox(card, "Mute all sounds", 26f, 22f, "Mute");
+        mute.Rect().Place(30f, 204f, 260f, 33f);
+        mute.OnChanged(muted => SettingsManager.Muted = muted);
+
+        var note = NbUI.Text(card, "Word-found and countdown cues. Saved on this device.", NbFont.Sans, 14f, Tok.Muted, TextAlignmentOptions.TopLeft, "Note");
+        note.enableWordWrapping = true;
+        note.lineSpacing = 8f;
+        note.rectTransform.Place(30f, 259f, w - 60f, 44f);
 
         _refreshers.Add(() =>
         {
             slider.SetValueWithoutNotify(SettingsManager.Volume);
-            toggle.SetIsOnWithoutNotify(SettingsManager.Muted);
+            mute.IsOn = SettingsManager.Muted;
             percent.text = SettingsManager.Muted ? "Off" : $"{Mathf.RoundToInt(SettingsManager.Volume * 100)}%";
-            fill.color = SettingsManager.FontColor;
         });
     }
 
-    private static RectTransform NewRect(string name, Transform parent)
+    //A ruled track with a blue marker fill and a card handle.
+    private static Slider BuildSlider(Transform parent)
     {
-        var rect = new GameObject(name, typeof(RectTransform)).GetComponent<RectTransform>();
-        rect.SetParent(parent, false);
-        return rect;
-    }
+        var root = NbUI.Rect("VolumeSlider", parent);
+        var hit = root.gameObject.AddComponent<Image>();
+        hit.color = Color.clear;
 
-    private static void Inset(RectTransform rect, float inset)
-    {
-        rect.anchorMin = Vector2.zero;
-        rect.anchorMax = Vector2.one;
-        rect.offsetMin = Vector2.one * inset;
-        rect.offsetMax = -Vector2.one * inset;
+        var track = NbUI.Rect("Track", root);
+        track.anchorMin = new Vector2(0f, 0.5f);
+        track.anchorMax = new Vector2(1f, 0.5f);
+        track.sizeDelta = new Vector2(0f, 16f);
+        root.gameObject.AddComponent<SliderTicks>().Track = track;
+        NbUI.Image(track, "Border", NbSprites.RoundedOutline(4f, 2f), Tok.Border).rectTransform.Stretch();
+
+        var fillArea = NbUI.Rect("Fill Area", root);
+        fillArea.anchorMin = new Vector2(0f, 0.5f);
+        fillArea.anchorMax = new Vector2(1f, 0.5f);
+        fillArea.sizeDelta = new Vector2(-4f, 12f);
+        var fill = NbUI.Image(fillArea, "Fill", NbSprites.Rounded(3f), NbUI.WithAlpha(NbUI.Hex("#93C5FD"), 0.9f));
+        fill.rectTransform.sizeDelta = Vector2.zero;
+
+        var handleArea = NbUI.Rect("Handle Slide Area", root).Stretch(14f, 0f, 14f, 0f);
+        var handle = NbUI.Rect("Handle", handleArea);
+        handle.sizeDelta = new Vector2(28f, -8f);
+        NbUI.Image(handle, "Shadow", NbSprites.Rounded(8f), Tok.Shadow).rectTransform.Stretch(2f, 3f, -2f, -3f);
+        NbUI.Image(handle, "Fill", NbSprites.Rounded(8f), Tok.Card).rectTransform.Stretch();
+        NbUI.Image(handle, "Border", NbSprites.RoundedOutline(8f, 2f), Tok.Border).rectTransform.Stretch();
+        var handleHit = handle.gameObject.AddComponent<Image>();
+        handleHit.color = Color.clear;
+
+        var slider = root.gameObject.AddComponent<Slider>();
+        slider.transition = Selectable.Transition.None;
+        slider.targetGraphic = handleHit;
+        slider.fillRect = fill.rectTransform;
+        slider.handleRect = handle;
+        slider.minValue = 0f;
+        slider.maxValue = 1f;
+        slider.SetValueWithoutNotify(SettingsManager.Volume);
+        slider.onValueChanged.AddListener(value => SettingsManager.Volume = value);
+
+        //The volume is saved once the drag ends, not on every frame of it.
+        var trigger = root.gameObject.AddComponent<EventTrigger>();
+        var pointerUp = new EventTrigger.Entry { eventID = EventTriggerType.PointerUp };
+        pointerUp.callback.AddListener(_ => SettingsManager.Save());
+        trigger.triggers.Add(pointerUp);
+        return slider;
     }
+}
+
+//The faint ruler marks along the volume track, every 18 px.
+public class SliderTicks : MonoBehaviour
+{
+    public RectTransform Track;
+    private float _width;
+
+    private void LateUpdate()
+    {
+        var width = Track.rect.width;
+        if (Mathf.Approximately(width, _width))
+            return;
+
+        _width = width;
+        foreach (Transform child in Track)
+            if (child.name == "Tick")
+                Destroy(child.gameObject);
+
+        for (var x = 18f; x < width - 2f; x += 18f)
+        {
+            var tick = NbUI.Image(Track, "Tick", null, Tok.Rule);
+            tick.rectTransform.anchorMin = new Vector2(0f, 0f);
+            tick.rectTransform.anchorMax = new Vector2(0f, 1f);
+            tick.rectTransform.sizeDelta = new Vector2(1.5f, -4f);
+            tick.rectTransform.anchoredPosition = new Vector2(x, 0f);
+            tick.transform.SetAsFirstSibling();
+        }
+    }
+}
+
+public static class NbComponentExtensions
+{
+    public static RectTransform Rect(this Component component)
+        => (RectTransform)component.transform;
 }

@@ -19,12 +19,12 @@ public class WordListManager : MonoBehaviour
 
     private void OnEnable()
     {
-        SettingsManager.Changed += ApplyColors;
+        NotebookTheme.Changed += ApplyColors;
         ApplyColors();
     }
 
     private void OnDisable()
-        => SettingsManager.Changed -= ApplyColors;
+        => NotebookTheme.Changed -= ApplyColors;
 
     public void PopulateList(List<string> strings)
     {
@@ -57,7 +57,7 @@ public class WordListManager : MonoBehaviour
             var tmp = wordTexts[index];
 
             foundIndexes.Add(index);
-            tmp.color = SettingsManager.HighlightColor;
+            tmp.color = NotebookTheme.Get(Tok.Pen);
             tmp.text = "(" + playerName + ") " + tmp.text;
         }
     }
@@ -67,7 +67,7 @@ public class WordListManager : MonoBehaviour
     {
         for (int i = 0; i < wordTexts.Count; i++)
             if (wordTexts[i] != null)
-                wordTexts[i].color = foundIndexes.Contains(i) ? SettingsManager.HighlightColor : SettingsManager.FontColor;
+                wordTexts[i].color = foundIndexes.Contains(i) ? NotebookTheme.Get(Tok.Pen) : NotebookTheme.Get(Tok.Ink);
     }
 
 }

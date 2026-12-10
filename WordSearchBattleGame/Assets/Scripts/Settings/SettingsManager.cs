@@ -4,59 +4,51 @@ using UnityEngine;
 //The player's own preferences. Saved in PlayerPrefs (IndexedDB on WebGL), so they survive page reloads.
 public static class SettingsManager
 {
-    private const string FontColorKey = "Settings.FontColor";
-
-    public static readonly Color DefaultFontColor = Color.white;
-
-    public static readonly Color[] FontColorPresets =
-    {
-        Color.white,
-        new(1f, 0.92f, 0.35f),  //Yellow
-        new(1f, 0.65f, 0.25f),  //Orange
-        new(1f, 0.6f, 0.8f),    //Pink
-        new(0.45f, 0.9f, 1f),   //Cyan
-        new(0.55f, 1f, 0.55f),  //Green
-        Color.black,
-    };
-
-    private const string BackgroundColorKey = "Settings.BackgroundColor";
-
-    //The main camera's original clear color.
-    public static readonly Color DefaultBackgroundColor = new(0.18867922f, 0.18867922f, 0.18867922f);
-
-    //Only dark colors, so the white menu text stays readable on every screen.
-    public static readonly Color[] BackgroundColorPresets =
-    {
-        DefaultBackgroundColor,
-        Color.black,
-        new(0.08f, 0.12f, 0.28f),  //Navy
-        new(0.06f, 0.22f, 0.14f),  //Forest
-        new(0.05f, 0.22f, 0.24f),  //Teal
-        new(0.2f, 0.1f, 0.3f),     //Purple
-        new(0.3f, 0.08f, 0.1f),    //Maroon
-    };
-
+    private const string ThemeKey = "Settings.Theme";
     private const string VolumeKey = "Settings.Volume";
     private const string MutedKey = "Settings.Muted";
+    private const string PlayerNameKey = "Settings.PlayerName";
+    private const string RoundThemeKey = "Settings.RoundTheme";
+    private const string WordCountKey = "Settings.WordCount";
+
+    //Keys of the colour settings the Notebook papers replaced. Deleted on load so they do not linger.
+    private static readonly string[] RetiredKeys = { "Settings.FontColor", "Settings.BackgroundColor" };
 
     public const float DefaultVolume = 0.8f;
+    public const ThemeMode DefaultTheme = ThemeMode.MatchDevice;
+    public const int DefaultWordCount = 10;
 
     //Raised after any setting changes, so open screens can update live.
     public static event Action Changed;
 
     private static bool _loaded;
-    private static Color _fontColor;
-    private static Color _backgroundColor;
+    private static ThemeMode _theme;
     private static float _volume;
     private static bool _muted;
 
     [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
     private static void ApplyOnStart()
+        => ApplyVolume();
+
+    //Day, Night or Match my device. Use NotebookTheme.Mode to change it, so the paper follows.
+    public static ThemeMode Theme
     {
-        Changed -= ApplyBackgroundColor;
-        Changed += ApplyBackgroundColor;
-        ApplyBackgroundColor();
-        ApplyVolume();
+        get
+        {
+            Load();
+            return _theme;
+        }
+        set
+        {
+            Load();
+            if (_theme == value)
+                return;
+
+            _theme = value;
+            PlayerPrefs.SetInt(ThemeKey, (int)value);
+            PlayerPrefs.Save();
+            RaiseChanged();
+        }
     }
 
     //Not saved to disk on every change, since a slider drag changes it every frame. Call Save when done.
@@ -102,102 +94,44 @@ public static class SettingsManager
         }
     }
 
+    //The name typed on Home last time, so returning players do not have to type it again.
+    public static string PlayerName
+    {
+        get => PlayerPrefs.GetString(PlayerNameKey, string.Empty);
+        set
+        {
+            PlayerPrefs.SetString(PlayerNameKey, value ?? string.Empty);
+            PlayerPrefs.Save();
+        }
+    }
+
+    //The theme and word count last picked in the lobby (server theme names, e.g. FantasyCreatures).
+    public static string RoundTheme
+    {
+        get => PlayerPrefs.GetString(RoundThemeKey, string.Empty);
+        set
+        {
+            PlayerPrefs.SetString(RoundThemeKey, value ?? string.Empty);
+            PlayerPrefs.Save();
+        }
+    }
+
+    public static int WordCount
+    {
+        get => PlayerPrefs.GetInt(WordCountKey, DefaultWordCount);
+        set
+        {
+            PlayerPrefs.SetInt(WordCountKey, value);
+            PlayerPrefs.Save();
+        }
+    }
+
     //Every sound in the game goes through the one AudioListener.
     private static void ApplyVolume()
         => AudioListener.volume = Muted ? 0f : Volume;
 
-    public static Color FontColor
-    {
-        get
-        {
-            Load();
-            return _fontColor;
-        }
-        set
-        {
-            Load();
-            if (SameColor(_fontColor, value))
-                return;
-
-            _fontColor = value;
-            SaveColor(FontColorKey, value);
-            RaiseChanged();
-        }
-    }
-
-    public static Color BackgroundColor
-    {
-        get
-        {
-            Load();
-            return _backgroundColor;
-        }
-        set
-        {
-            Load();
-            if (SameColor(_backgroundColor, value))
-                return;
-
-            _backgroundColor = value;
-            SaveColor(BackgroundColorKey, value);
-            RaiseChanged();
-        }
-    }
-
-    private static readonly Color[] HighlightFallbacks =
-    {
-        new(1f, 0.8f, 0.2f),   //Gold
-        new(0.3f, 0.75f, 1f),  //Sky blue
-        new(1f, 0.4f, 0.9f),   //Magenta
-    };
-
-    //Stands out from the font color: used for the letters being selected and for found words.
-    //Black or white, unless that would vanish into the background (e.g. black on a black background).
-    public static Color HighlightColor
-    {
-        get
-        {
-            var font = FontColor;
-            var preferred = Luminance(font) > 0.5f ? Color.black : Color.white;
-            if (Readable(preferred, font))
-                return preferred;
-
-            foreach (var color in HighlightFallbacks)
-                if (Readable(color, font))
-                    return color;
-
-            return preferred;
-        }
-    }
-
-    private static bool Readable(Color highlight, Color font)
-        => Mathf.Abs(Luminance(highlight) - Luminance(BackgroundColor)) >= 0.15f
-        && Vector3.Distance(new Vector3(highlight.r, highlight.g, highlight.b), new Vector3(font.r, font.g, font.b)) >= 0.5f;
-
-    //The canvas has no full screen images, so the camera's clear color is the background of every screen.
-    private static void ApplyBackgroundColor()
-    {
-        var camera = Camera.main;
-        if (camera == null)
-            return;
-
-        var color = BackgroundColor;
-        color.a = camera.backgroundColor.a;
-        camera.backgroundColor = color;
-    }
-
     public static void Save()
         => PlayerPrefs.Save();
-
-    //Compared in bytes, since saved colors come back from a hex string.
-    public static bool SameColor(Color a, Color b)
-    {
-        Color32 x = a, y = b;
-        return x.r == y.r && x.g == y.g && x.b == y.b;
-    }
-
-    public static float Luminance(Color color)
-        => 0.2126f * color.r + 0.7152f * color.g + 0.0722f * color.b;
 
     private static void Load()
     {
@@ -205,21 +139,15 @@ public static class SettingsManager
             return;
 
         _loaded = true;
-        _fontColor = LoadColor(FontColorKey, DefaultFontColor);
-        _backgroundColor = LoadColor(BackgroundColorKey, DefaultBackgroundColor);
+        var theme = PlayerPrefs.GetInt(ThemeKey, (int)DefaultTheme);
+        _theme = Enum.IsDefined(typeof(ThemeMode), theme) ? (ThemeMode)theme : DefaultTheme;
         _volume = Mathf.Clamp01(PlayerPrefs.GetFloat(VolumeKey, DefaultVolume));
         _muted = PlayerPrefs.GetInt(MutedKey, 0) == 1;
+
+        foreach (var key in RetiredKeys)
+            PlayerPrefs.DeleteKey(key);
     }
 
     private static void RaiseChanged()
         => Changed?.Invoke();
-
-    private static Color LoadColor(string key, Color fallback)
-        => ColorUtility.TryParseHtmlString("#" + PlayerPrefs.GetString(key, ""), out var color) ? color : fallback;
-
-    private static void SaveColor(string key, Color color)
-    {
-        PlayerPrefs.SetString(key, ColorUtility.ToHtmlStringRGB(color));
-        PlayerPrefs.Save();
-    }
 }

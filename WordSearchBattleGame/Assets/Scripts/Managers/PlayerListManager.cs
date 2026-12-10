@@ -22,12 +22,12 @@ public class PlayerListManager : MonoBehaviour
     private void OnEnable()
     {
         CreateFromList();
-        SettingsManager.Changed += ApplyFontColor;
+        NotebookTheme.Changed += ApplyFontColor;
     }
 
     private void OnDisable()
     {
-        SettingsManager.Changed -= ApplyFontColor;
+        NotebookTheme.Changed -= ApplyFontColor;
         DestroyChildren();
     }
 
@@ -41,7 +41,7 @@ public class PlayerListManager : MonoBehaviour
     //A player who lost their connection is greyed out until they rejoin or their seat is given up.
     private static Color GetTextColor(PlayerInfo player)
     {
-        var color = SettingsManager.FontColor;
+        var color = NotebookTheme.Get(Tok.Ink);
         if (player.Disconnected)
             color.a *= 0.4f;
 

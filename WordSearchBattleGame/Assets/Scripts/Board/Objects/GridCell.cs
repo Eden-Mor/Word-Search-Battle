@@ -20,17 +20,17 @@ namespace Assets.Scripts.Board.Objects
 
         private void OnEnable()
         {
-            SettingsManager.Changed += ApplyFontColor;
+            NotebookTheme.Changed += ApplyFontColor;
             ApplyFontColor();
         }
 
         private void OnDisable()
-            => SettingsManager.Changed -= ApplyFontColor;
+            => NotebookTheme.Changed -= ApplyFontColor;
 
         private void ApplyFontColor()
         {
             if (!highlighted)
-                textRenderer.color = SettingsManager.FontColor;
+                textRenderer.color = NotebookTheme.Get(Tok.Letter);
         }
 
         public void Initialize(int x, int y)
@@ -49,7 +49,7 @@ namespace Assets.Scripts.Board.Objects
         public void ClearHighlight()
         {
             highlighted = false;
-            textRenderer.color = SettingsManager.FontColor;
+            textRenderer.color = NotebookTheme.Get(Tok.Letter);
         }
     }
 

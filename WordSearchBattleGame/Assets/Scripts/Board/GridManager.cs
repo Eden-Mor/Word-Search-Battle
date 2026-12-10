@@ -159,7 +159,7 @@ namespace Assets.Scripts.Board
         }
 
         private void HighlightCell(GridCell cell)
-            => cell.SetHighlight(SettingsManager.HighlightColor);
+            => cell.SetHighlight(NotebookTheme.Get(Tok.Pen));
 
         private void ClearSelection(GridCell startCell, GridCell endCell)
         {
