@@ -629,7 +629,8 @@ namespace WordSearchBattleAPI.Managers
                 var gameContext = scope.ServiceProvider.GetRequiredService<GameContext>();
 
                 var gameSession = gameContext.GameSessions.FirstOrDefault(x => x.RoomCode == masterPlayerInfo.RoomCode);
-                if (gameSession == null || (!gameSession.WordList?.Any(x => x == wordItem.Word) ?? false))
+                //Only words of the round being played. Before the first round there is no word list at all.
+                if (gameSession == null || gameSession.GameSessionStatusCode != GameSessionStatus.InProgress || gameSession.WordList?.Contains(wordItem.Word ?? string.Empty) != true)
                     return;
 
                 var wordLocationWasFound = gameContext.WordList.Any(x => x.GameSessionId == gameSession.GameSessionId &&
