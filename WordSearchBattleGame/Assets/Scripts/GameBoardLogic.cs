@@ -61,12 +61,17 @@ public class GameBoardLogic
         _gameClient.OnPlayerLeft = PlayerLeft;
         _gameClient.OnPlayerList = PlayerListReceived;
         _gameClient.OnPlayerConnection = item => _gameDataObject.SetPlayerDisconnected(item.PlayerId, item.Disconnected);
-        _gameClient.OnWordComplete = item => MarkWord(item, playSound: true);
+        _gameClient.OnWordComplete = item => { if (IsShowingBoard()) MarkWord(item, playSound: true); };
         _gameClient.OnColorPicked = ColorPicked;
-        _gameClient.OnGameEnding = item => _gameView.GameEnding(item.SecondsRemaining);
-        _gameClient.OnGameComplete = GameComplete;
+        _gameClient.OnGameEnding = item => { if (IsShowingBoard()) _gameView.GameEnding(item.SecondsRemaining); };
+        _gameClient.OnGameComplete = result => { if (IsShowingBoard()) GameComplete(result); };
         _gameClient.OnSocketClose.AddListener(OnSocketClosed); 
     }
+
+    //A player who joins while a round is on has no board until the next round starts,
+    //so the round's found words, countdown and results are not for them.
+    private bool IsShowingBoard()
+        => CanvasStateController.Instance().game.activeSelf && _gameDataObject._wordList != null && _gameDataObject._wordList.Count > 0;
 
     private void OnSocketClosed()
     {
