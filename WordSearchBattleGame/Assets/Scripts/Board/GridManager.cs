@@ -1,4 +1,4 @@
-﻿using UnityEngine;
+using UnityEngine;
 using UnityEngine.EventSystems;
 using System.Collections.Generic;
 using Assets.Scripts.Board.Objects;
@@ -30,6 +30,8 @@ namespace Assets.Scripts.Board
         private float parentWidth;
         private float parentHeight;
 
+        //The pen loop drawn around the letters being dragged over. Lives next to the grid, under its letters.
+        private Image selectionLoop;
 
         private RectTransform m_parentTransform;
         private RectTransform parentTransform => m_parentTransform ??= GetComponent<RectTransform>();
@@ -42,6 +44,8 @@ namespace Assets.Scripts.Board
                 Destroy(child.gameObject);
 
             grid = new GridCell[rows, columns];
+            firstCell = null;
+            lastCell = null;
 
             GridLayoutGroup gl = GetComponent<GridLayoutGroup>();
             parentWidth = parentTransform.rect.width;
@@ -50,13 +54,17 @@ namespace Assets.Scripts.Board
             cellHeight = parentHeight / rows;
 
             gl.cellSize = new(cellWidth, cellHeight);
+            gl.spacing = Vector2.zero;
+            gl.padding = new RectOffset();
+
+            //19 px letters in 36 px cells, as on the board.
+            var fontSize = Mathf.Min(cellWidth, cellHeight) * 19f / 36f;
 
             for (int y = 0; y < rows; y++)
             {
                 for (int x = 0; x < columns; x++)
                 {
                     GameObject cellObj = Instantiate(cellPrefab, this.transform);
-                    var cellRt = cellObj.GetComponent<RectTransform>();
                     var cellCol = cellObj.GetComponent<BoxCollider2D>();
                     var cellText = cellObj.GetComponent<TextMeshProUGUI>();
 
@@ -65,10 +73,12 @@ namespace Assets.Scripts.Board
                     cellCol.size = new Vector2(cellWidth, cellHeight);
 
                     GridCell cell = cellObj.GetComponent<GridCell>();
-                    cell.Initialize(x, y);
+                    cell.Initialize(x, y, fontSize);
                     grid[x, y] = cell;
                 }
             }
+
+            HideSelection();
         }
 
         public GameObject GetCellAtPosition(IPosition position)
@@ -80,17 +90,27 @@ namespace Assets.Scripts.Board
             return new Vector2(cellWidth, cellHeight);
         }
 
-        public Vector2 GetNormalizedVectorPositionOfCell(IPosition position, bool fromCenter = false)
+        //The centre of a cell in this grid's local space (pivot in the middle), from its column and row.
+        public Vector2 CellCenter(IPosition position)
         {
-            var obj = GetCellAtPosition(position);
-            if (obj == null)
-                return Vector2.zero;
-
-            var childRectTrans = obj.GetComponent<RectTransform>();
-
-            return childRectTrans.position;
+            var rect = parentTransform.rect;
+            return new Vector2(rect.xMin + (position.X + 0.5f) * cellWidth,
+                               rect.yMax - (position.Y + 0.5f) * cellHeight);
         }
 
+        //Letters under a found word.
+        public void MarkFound(IPosition start, IPosition end)
+        {
+            if (grid == null)
+                return;
+
+            var selection = GetCellSelection(grid[start.X, start.Y], grid[end.X, end.Y]);
+            if (selection == null)
+                return;
+
+            foreach (var cell in selection.Item1)
+                cell.Found = true;
+        }
 
         public void OnPointerDown(PointerEventData eventData)
         {
@@ -99,7 +119,8 @@ namespace Assets.Scripts.Board
                 return;
 
             firstCell = cell;
-            HighlightCell(cell);
+            lastCell = null;
+            ShowSelection(cell, cell);
         }
 
 
@@ -113,27 +134,23 @@ namespace Assets.Scripts.Board
             if (!PositionHelper.IsValidSelection(firstCell, cell))
                 return;
 
-            ClearSelection(firstCell, lastCell);
             lastCell = cell;
-
-            var selectionData = GetCellSelection(firstCell, cell);
-            if (selectionData != null)
-                foreach (var gridCell in selectionData.Item1)
-                    HighlightCell(gridCell);
+            ShowSelection(firstCell, cell);
         }
 
         public void OnPointerUp(PointerEventData eventData)
         {
+            HideSelection();
             StringBuilder sb = new();
 
             var selectionData = GetCellSelection(firstCell, lastCell);
+            firstCell = null;
+            lastCell = null;
             if (selectionData == null)
                 return;
 
             foreach (var cell in selectionData.Item1)
                 sb.Append(_gameData._letterGrid[cell.X, cell.Y]);
-
-            ClearSelection(firstCell, lastCell);
 
             WordItem wordItem = new()
             {
@@ -158,15 +175,47 @@ namespace Assets.Scripts.Board
             return null;
         }
 
-        private void HighlightCell(GridCell cell)
-            => cell.SetHighlight(NotebookTheme.Get(Tok.Pen));
-
-        private void ClearSelection(GridCell startCell, GridCell endCell)
+        //A pen loop from the first to the last letter, as wide as a letter.
+        private void ShowSelection(IPosition start, IPosition end)
         {
-            var selectionData = GetCellSelection(startCell, endCell);
-            if (selectionData != null)
-                foreach (var cell in selectionData.Item1)
-                    cell.ClearHighlight();
+            var loop = GetSelectionLoop();
+            if (loop == null)
+                return;
+
+            var from = CellCenter(start);
+            var to = CellCenter(end);
+            var height = Mathf.Min(cellWidth, cellHeight) * 0.95f;
+            var delta = to - from;
+
+            loop.sprite = NbSprites.PillOutline(Mathf.Round(height), 2.5f);
+            var rect = loop.rectTransform;
+            rect.anchorMin = rect.anchorMax = new Vector2(0.5f, 0.5f);
+            rect.pivot = new Vector2(0.5f, 0.5f);
+            rect.sizeDelta = new Vector2(delta.magnitude + height * 1.1f, height);
+            rect.anchoredPosition = (from + to) / 2f + (Vector2)parentTransform.localPosition;
+            rect.localRotation = Quaternion.Euler(0f, 0f, delta == Vector2.zero ? -2f : Mathf.Atan2(delta.y, delta.x) * Mathf.Rad2Deg - 2f);
+            loop.enabled = true;
+        }
+
+        private void HideSelection()
+        {
+            if (selectionLoop != null)
+                selectionLoop.enabled = false;
+        }
+
+        private Image GetSelectionLoop()
+        {
+            if (selectionLoop != null)
+                return selectionLoop;
+
+            var parent = parentTransform.parent;
+            if (parent == null)
+                return null;
+
+            selectionLoop = NbUI.Image(parent, "SelectionLoop", NbSprites.PillOutline(34f, 2.5f), Tok.Pen);
+            selectionLoop.transform.SetSiblingIndex(parentTransform.GetSiblingIndex());
+            selectionLoop.enabled = false;
+            return selectionLoop;
         }
 
         private Tuple<List<GridCell>, DirectionEnum> GetCellSelection(GridCell startCell, GridCell endCell)

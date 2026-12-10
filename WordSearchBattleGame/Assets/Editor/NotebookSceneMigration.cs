@@ -27,6 +27,8 @@ public static class NotebookSceneMigration
         "GameCanvas/Room Setup/GameSettings",
         "GameCanvas/Room Setup/RoomCode",
         "GameCanvas/Room Setup/Leave",
+        "GameCanvas/Game/Word List",
+        "GameCanvas/Game/Menu Items",
     };
 
     // Persistent listeners that call a screen that no longer exists, and what they call now.
@@ -52,6 +54,18 @@ public static class NotebookSceneMigration
             Object.DestroyImmediate(target);
             Debug.Log($"NotebookSceneMigration: removed {path}.");
             changed = true;
+        }
+
+        //Components whose scripts were deleted (MaintainSquare on the Word Grid: the board card sizes it now).
+        foreach (var root in scene.GetRootGameObjects())
+        foreach (var t in root.GetComponentsInChildren<Transform>(true))
+        {
+            var removed = GameObjectUtility.RemoveMonoBehavioursWithMissingScript(t.gameObject);
+            if (removed > 0)
+            {
+                Debug.Log($"NotebookSceneMigration: removed {removed} missing script(s) on {t.name}.");
+                changed = true;
+            }
         }
 
         changed |= FixPersistentCalls(scene);

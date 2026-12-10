@@ -339,6 +339,8 @@ public class MarkerUnderText : MonoBehaviour
     //The board's band for this text in Day, as fractions of the line from its top.
     public float DayTop = 0.45f;
     public float DayBottom = 0.88f;
+    //Whether the stroke covers the whole line at night (see NbUI.MarkerBand).
+    public bool NightCoversLine = true;
 
     private RectTransform _rect;
     private string _measured;
@@ -353,7 +355,7 @@ public class MarkerUnderText : MonoBehaviour
         _measured = Target.text;
         _dark = NotebookTheme.IsDark;
 
-        var (top, bottom) = NbUI.MarkerBand(DayTop, DayBottom);
+        var (top, bottom) = NightCoversLine ? NbUI.MarkerBand(DayTop, DayBottom) : (DayTop, DayBottom);
         _rect.sizeDelta = new Vector2(Target.GetPreferredValues(Target.text).x + Padding, LineHeight * (bottom - top));
         _rect.anchoredPosition = new Vector2(_rect.anchoredPosition.x, -(LineTop + LineHeight * (top + bottom) / 2f));
     }

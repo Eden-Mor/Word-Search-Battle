@@ -39,6 +39,7 @@ public static class NotebookUI
         var api = Object.FindObjectOfType<GameApiService>(true);
         HomeScreen.Create(states.landing.transform, client, data, api);
         LobbyScreen.Create(states.roomSetup.transform, client, data);
+        BattleScreen.Create(states.game.transform, client, data);
     }
 
     //Overlay canvases (toast, reconnect banner) are scaled the same way.

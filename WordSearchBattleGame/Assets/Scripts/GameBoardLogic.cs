@@ -3,7 +3,6 @@ using WordSearchBattle.Scripts;
 using Assets.Scripts.API;
 using Assets.Scripts.GameData;
 using Assets.Scripts.Board;
-using System.Text;
 using WordSearchBattleShared.Models;
 using WordSearchBattleShared.API;
 using WordSearchBattleShared.Helpers;
@@ -12,6 +11,8 @@ using System.Drawing;
 using System.Linq;
 
 
+//Turns the server's messages into game data (GameDataObject) and board marks. The Notebook screens draw
+//themselves from the data's events.
 public class GameBoardLogic
 {
     #region Constructor
@@ -20,7 +21,6 @@ public class GameBoardLogic
     private GameApiService _gameAPI;
     private GameDataObject _gameDataObject;
     private GridManager _gridManager;
-    private WordListManager _wordListManager;
     private GameClient _gameClient;
     private HighlightManager _highlightManager;
 
@@ -29,7 +29,6 @@ public class GameBoardLogic
                           GameApiService gameAPI,
                           GameDataObject gameDataObject,
                           GridManager gridManager,
-                          WordListManager wordListManager,
                           GameClient _GameClient,
                           HighlightManager highlightManager)
     {
@@ -38,7 +37,6 @@ public class GameBoardLogic
         _gameAPI = gameAPI;
         _gameDataObject = gameDataObject;
         _gridManager = gridManager;
-        _wordListManager = wordListManager;
         _gameClient = _GameClient;
         _highlightManager = highlightManager;
     }
@@ -69,7 +67,6 @@ public class GameBoardLogic
     private bool IsShowingBoard()
         => CanvasStateController.Instance().game.activeSelf && _gameDataObject._wordList != null && _gameDataObject._wordList.Count > 0;
 
-
     private void UserActionEvents_ColorPicked(KnownColor color)
         => _gameClient.SendColorPickRequest(color);
 
@@ -86,7 +83,14 @@ public class GameBoardLogic
     {
         //The finder may have left since (words redrawn after a rejoin).
         var player = _gameDataObject._playerList.FirstOrDefault(x => x.PlayerId == item.PlayerId);
-        _wordListManager.MarkWordCompleted(item.Word, player.PlayerName ?? string.Empty);
+        _gameDataObject.AddFoundWord(new FoundWord
+        {
+            Word = item.Word,
+            PlayerId = item.PlayerId,
+            PlayerName = player.PlayerName ?? string.Empty,
+            Color = item.Color,
+        });
+
         if (playSound)
             SoundCues.PlayWordFound(item.PlayerId == _gameClient.PlayerDetails.PlayerId);
         Position start = new() { X = item.StartX, Y = item.StartY };
@@ -94,11 +98,8 @@ public class GameBoardLogic
         var length = item.Word.Length - 1;
         var end = PositionHelper.GetEndPosition(start, length, item.Direction);
 
-        var color = System.Drawing.Color.FromKnownColor(item.Color);
-        _highlightManager.CreateHighlightBar(start,
-                                             end,
-                                             size: _gridManager.rows,
-                                             color.ToUnityColor());
+        _highlightManager.CreateHighlightBar(start, end, item.Color);
+        _gridManager.MarkFound(start, end);
     }
 
 
@@ -126,12 +127,6 @@ public class GameBoardLogic
 
     private void CheckWordResult(WordItem value)
     {
-        //Uncomment to show debug green highlights.
-        //Position start = new() { X = value.StartX, Y = value.StartY };
-        //var length = value.Word.Length - 1;
-        //var end = PositionHelper.GetEndPosition(start, length, value.Direction);
-        //_highlightManager.CreateHighlightBar(start, end, size: _gridManager.rows, System.Drawing.Color.Green.ToUnityColor());
-
         if (!_gameDataObject._wordList.Contains(value.Word))
             return;
 
@@ -147,14 +142,13 @@ public class GameBoardLogic
 
         _highlightManager.ResetHighlights();
 
+        //Shown first, so the board has its size before its cells are made.
+        CanvasStateController.DisplayGame();
+
         var size = (int)Mathf.Sqrt(_gameDataObject._letterGrid.Length);
         _gridManager.columns = size;
         _gridManager.rows = size;
         _gridManager.CreateGrid();
-
-        _wordListManager.PopulateList(_gameDataObject._wordList);
-
-        CanvasStateController.DisplayGame();
     }
 
     private void SetupGameFromString(GameStartItem gameStartInfo)

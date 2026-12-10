@@ -1,10 +1,11 @@
-﻿using TMPro;
+using TMPro;
 using UnityEngine;
-using UnityEngine.UI;
 using WordSearchBattleShared.Models;
 
 namespace Assets.Scripts.Board.Objects
 {
+    //One letter on the board. Letters under a found word switch to the marker ink (and a heavier weight),
+    //so they stay readable on the strokes, on both papers.
     public class GridCell : MonoBehaviour, IPosition
     {
         public int debugX;
@@ -13,43 +14,49 @@ namespace Assets.Scripts.Board.Objects
         public int Y { get; set; }
 
         private TextMeshProUGUI textRenderer;
-        private bool highlighted;
+        private bool found;
 
         private void Awake()
             => textRenderer = GetComponent<TextMeshProUGUI>();
 
         private void OnEnable()
         {
-            NotebookTheme.Changed += ApplyFontColor;
-            ApplyFontColor();
+            NotebookTheme.Changed += ApplyStyle;
+            ApplyStyle();
         }
 
         private void OnDisable()
-            => NotebookTheme.Changed -= ApplyFontColor;
+            => NotebookTheme.Changed -= ApplyStyle;
 
-        private void ApplyFontColor()
-        {
-            if (!highlighted)
-                textRenderer.color = NotebookTheme.Get(Tok.Letter);
-        }
-
-        public void Initialize(int x, int y)
+        public void Initialize(int x, int y, float fontSize)
         {
             X = x;
             Y = y;
             debugX = x; debugY = y;
+
+            textRenderer.enableAutoSizing = false;
+            textRenderer.fontSize = fontSize;
+            textRenderer.alignment = TextAlignmentOptions.Center;
+            ApplyStyle();
         }
 
-        public void SetHighlight(Color color)
+        public bool Found
         {
-            highlighted = true;
-            textRenderer.color = color;
+            get => found;
+            set
+            {
+                found = value;
+                ApplyStyle();
+            }
         }
 
-        public void ClearHighlight()
+        private void ApplyStyle()
         {
-            highlighted = false;
-            textRenderer.color = NotebookTheme.Get(Tok.Letter);
+            if (textRenderer == null)
+                return;
+
+            textRenderer.font = NbFonts.Get(found ? NbFont.MonoBold : NbFont.Mono);
+            textRenderer.color = NotebookTheme.Get(found ? Tok.OnMarker : Tok.Letter);
         }
     }
 

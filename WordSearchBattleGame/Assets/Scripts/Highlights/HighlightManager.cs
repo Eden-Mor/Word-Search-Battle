@@ -1,12 +1,18 @@
+using System.Drawing;
+using Assets.Scripts.Board;
 using UnityEngine;
 using WordSearchBattleShared.Models;
 
 
 namespace WordSearchBattle.Scripts
 {
+    //The highlighter strokes over found words. Sits under the letters, the same size as the letter grid.
     public class HighlightManager : MonoBehaviour
     {
-        public GameObject highlightBarPrefab;
+        private GridManager _grid;
+
+        private GridManager Grid
+            => _grid != null ? _grid : _grid = transform.parent.GetComponentInChildren<GridManager>(true);
 
         public void ResetHighlights()
         {
@@ -17,19 +23,16 @@ namespace WordSearchBattle.Scripts
                 Destroy(child.gameObject);
         }
 
-        public void CreateHighlightBar(IPosition startLetter, IPosition endLetter, float size, Color? color = null, float opacity = 0.3f)
+        public void CreateHighlightBar(IPosition startLetter, IPosition endLetter, KnownColor color)
         {
-            if (color == null)
-                color = Color.yellow;
+            var stroke = NbUI.Image(transform, "Stroke", NbSprites.MarkerStroke(), MarkerPalette.ToColor(color));
+            var controller = stroke.gameObject.AddComponent<HighlightBarController>();
 
-            GameObject highlightBar = Instantiate(highlightBarPrefab, transform);
-            HighlightBarController controller = highlightBar.GetComponent<HighlightBarController>();
-
-            // Sort start so it is calculated correctly
-            if (endLetter.X > startLetter.X || (endLetter.X == startLetter.X && endLetter.Y > startLetter.Y))
+            //Draw from the top-left end, so strokes go the way a hand would draw them.
+            if (endLetter.Y < startLetter.Y || (endLetter.Y == startLetter.Y && endLetter.X < startLetter.X))
                 (endLetter, startLetter) = (startLetter, endLetter);
 
-            controller.Setup(startLetter, endLetter, (Color)color, opacity, size);
+            controller.Setup(Grid.CellCenter(startLetter), Grid.CellCenter(endLetter), Grid.GetCellSize());
         }
     }
 }

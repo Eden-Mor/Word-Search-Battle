@@ -14,7 +14,6 @@ namespace WordSearchBattle.Scripts
         [SerializeField] private GameApiService _gameAPI;
         [SerializeField] private GameDataObject _gameData;
         [SerializeField] private GridManager _gridManager;
-        [SerializeField] private WordListManager _wordListManager;
         [SerializeField] private GameClient _GameClient;
         [SerializeField] private HighlightManager _highlightManager;
 
@@ -32,7 +31,7 @@ namespace WordSearchBattle.Scripts
         public void Awake()
         {
             _boardView.Initialize();
-            _gameBoardLogic = new GameBoardLogic(_boardView, _boardEvents, _gameAPI, _gameData, _gridManager, _wordListManager, _GameClient, _highlightManager);
+            _gameBoardLogic = new GameBoardLogic(_boardView, _boardEvents, _gameAPI, _gameData, _gridManager, _GameClient, _highlightManager);
             _gameBoardLogic.Initialize();
         }
 
