@@ -73,7 +73,7 @@ namespace WordSearchBattle.Scripts
 
             var pickerController = gameObject.GetComponent<ColorPickerController>();
 
-            pickerController.SetOutlineColor(self ? UnityEngine.Color.black : new UnityEngine.Color(255, 165, 0));
+            pickerController.SetOutlineColor(self ? UnityEngine.Color.black : new UnityEngine.Color(1f, 0.65f, 0f));
         }
 
         public void ColorUnChosen(KnownColor color)
