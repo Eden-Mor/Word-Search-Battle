@@ -369,6 +369,17 @@ namespace WordSearchBattleShared.API
             StartCoroutine(SendData(dataString));
         }
 
+        //The server's reason, in the words the Notebook boards use where they differ.
+        private static string ErrorMessage(string reason)
+        {
+            if (string.IsNullOrWhiteSpace(reason))
+                return "The server closed the connection.";
+
+            return reason == "Room not found."
+                ? "That room doesn't exist any more. Check the code, or pick an open room."
+                : reason;
+        }
+
         //What the server refused: joining or making a room, or something once we were in one.
         private string ErrorTitle()
         {
@@ -471,7 +482,7 @@ namespace WordSearchBattleShared.API
                     //The server sends a reason, e.g. "Room is full.", as a JSON string. It shows over Server Select, where we land.
                     var reason = message.Data?.Trim('"');
                     Debug.LogWarning($"Server error: {reason}");
-                    ErrorToast.Show(string.IsNullOrWhiteSpace(reason) ? "The server closed the connection." : reason, ErrorTitle());
+                    ErrorToast.Show(ErrorMessage(reason), ErrorTitle());
                     //Our rejoin was refused: the rejoin loop gives up.
                     if (reconnecting != null)
                         attemptRefused = true;

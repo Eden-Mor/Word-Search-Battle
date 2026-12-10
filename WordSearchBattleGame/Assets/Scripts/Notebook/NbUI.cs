@@ -46,12 +46,12 @@ public static class NbUI
         return page;
     }
 
-    //Places a rect at (x, y) from its parent's top left, w x h, pivot in the centre (so it rotates about its middle).
     //Where a marker stroke sits behind a line of on-marker text, as fractions of the line from its top. Day uses the
     //board's band; at night dark ink above the stroke would vanish into the page, so the stroke covers the line.
     public static (float top, float bottom) MarkerBand(float dayTop, float dayBottom)
         => NotebookTheme.IsDark ? (0.1f, 0.95f) : (dayTop, dayBottom);
 
+    //Places a rect at (x, y) from its parent's top left, w x h, pivot in the centre (so it rotates about its middle).
     public static RectTransform Place(this RectTransform rect, float x, float y, float w, float h)
     {
         rect.anchorMin = rect.anchorMax = new Vector2(0f, 1f);

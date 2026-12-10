@@ -2,95 +2,70 @@ using TMPro;
 using UnityEngine;
 using UnityEngine.UI;
 
-//Built at runtime on its own canvas above every screen. Shows a short message, such as why the server refused us,
-//on whatever screen we land on, then fades out. It never blocks clicks.
+//What the server refused (board NotebookStates): a pink sticky note with a title, the message and "Got it",
+//on its own canvas above every screen, so it shows on whatever screen we land on. It stays until dismissed,
+//and only the note itself takes clicks.
 public class ErrorToast : MonoBehaviour
 {
-    private const float HoldSeconds = 4f;
-    private const float FadeSeconds = 0.75f;
+    private const float Width = 380f;
 
     private static ErrorToast _instance;
 
-    private TextMeshProUGUI _text;
-    private CanvasGroup _group;
-    private float _shownAt;
+    private TextMeshProUGUI _title;
+    private TextMeshProUGUI _message;
 
-    //The title is shown by the Notebook toast (phase 6); this toast shows the message alone.
     public static void Show(string message, string title = null)
     {
         if (_instance == null)
             _instance = Create();
 
-        _instance.ShowMessage(message);
+        _instance._title.text = string.IsNullOrWhiteSpace(title) ? "Something went wrong" : title;
+        _instance._message.text = message;
+        _instance.gameObject.SetActive(true);
     }
 
     private static ErrorToast Create()
     {
-        var root = new GameObject("ErrorToast", typeof(RectTransform));
-        DontDestroyOnLoad(root);
+        var canvas = NotebookUI.CreateOverlayCanvas("ErrorToast", 1001);
+        var page = NbUI.Page(canvas.transform, "Page");
 
-        var canvas = root.AddComponent<Canvas>();
-        canvas.renderMode = RenderMode.ScreenSpaceOverlay;
-        canvas.sortingOrder = 1001;
+        //Right of centre, where the board puts it; it grows downwards with the message.
+        var sticky = NbUI.Sticky(page, "Note", Tok.ErrorSticky, 1.5f);
+        sticky.anchorMin = sticky.anchorMax = new Vector2(0f, 1f);
+        sticky.pivot = new Vector2(0.5f, 1f);
+        sticky.anchoredPosition = new Vector2(NbUI.PageWidth - 56f - Width / 2f, -170f);
+        sticky.sizeDelta = new Vector2(Width, 200f);
+        foreach (Transform child in sticky)
+            child.gameObject.AddComponent<LayoutElement>().ignoreLayout = true;
 
-        var scaler = root.AddComponent<CanvasScaler>();
-        scaler.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize;
-        scaler.referenceResolution = new Vector2(1920, 1080);
-        scaler.matchWidthOrHeight = 0.5f;
+        var column = NbUI.Column(sticky, 6f);
+        column.padding = new RectOffset(24, 24, 22, 24);
+        sticky.gameObject.AddComponent<ContentSizeFitter>().verticalFit = ContentSizeFitter.FitMode.PreferredSize;
+        //The note takes clicks, so nothing under it is pressed by mistake.
+        var hit = sticky.gameObject.AddComponent<Image>();
+        hit.color = Color.clear;
 
-        var panel = new GameObject("Panel", typeof(RectTransform)).GetComponent<RectTransform>();
-        panel.SetParent(root.transform, false);
-        panel.anchorMin = new Vector2(0.5f, 0f);
-        panel.anchorMax = new Vector2(0.5f, 0f);
-        panel.pivot = new Vector2(0.5f, 0f);
-        panel.anchoredPosition = new Vector2(0, 60);
-        panel.sizeDelta = new Vector2(900, 100);
+        var tape = NbUI.Tape(sticky);
+        tape.gameObject.AddComponent<LayoutElement>().ignoreLayout = true;
+        tape.rectTransform.anchorMin = tape.rectTransform.anchorMax = new Vector2(0.4f, 1f);
+        tape.rectTransform.pivot = new Vector2(0f, 0.5f);
+        tape.rectTransform.sizeDelta = new Vector2(90f, 26f);
+        tape.rectTransform.anchoredPosition = new Vector2(0f, 1f);
+        tape.rectTransform.Rotate(4f);
 
-        var group = panel.gameObject.AddComponent<CanvasGroup>();
-        group.blocksRaycasts = false;
-        group.interactable = false;
+        var toast = canvas.gameObject.AddComponent<ErrorToast>();
+        toast._title = NbUI.Text(sticky, "", NbFont.HandBold, 28f, NbUI.OnMarker, TextAlignmentOptions.TopLeft, "Title");
+        toast._title.enableWordWrapping = true;
+        toast._message = NbUI.Text(sticky, "", NbFont.Hand, 20f, NbUI.OnMarker, TextAlignmentOptions.TopLeft, "Message");
+        toast._message.enableWordWrapping = true;
+        toast._message.lineSpacing = 8f;
 
-        var background = panel.gameObject.AddComponent<Image>();
-        background.color = new Color(0.55f, 0.08f, 0.08f, 0.9f);
-        background.raycastTarget = false;
+        var buttonRow = NbUI.Rect("Buttons", sticky).Layout(preferredHeight: 52f);
+        NbUI.Button(buttonRow, "Got it", NbButtonStyle.OnSticky, 18f, radius: 10f)
+            .OnClick(() => toast.gameObject.SetActive(false))
+            .Rect.Place(0f, 8f, 96f, 44f);
 
-        var text = new GameObject("Text", typeof(RectTransform)).AddComponent<TextMeshProUGUI>();
-        text.rectTransform.SetParent(panel, false);
-        text.rectTransform.anchorMin = Vector2.zero;
-        text.rectTransform.anchorMax = Vector2.one;
-        text.rectTransform.offsetMin = new Vector2(20, 10);
-        text.rectTransform.offsetMax = new Vector2(-20, -10);
-        text.fontSize = 44;
-        text.fontSizeMax = 44;
-        text.fontSizeMin = 20;
-        text.enableAutoSizing = true;
-        text.alignment = TextAlignmentOptions.Center;
-        text.color = Color.white;
-        text.raycastTarget = false;
-
-        var toast = root.AddComponent<ErrorToast>();
-        toast._text = text;
-        toast._group = group;
-        root.SetActive(false);
+        canvas.gameObject.SetActive(false);
         return toast;
-    }
-
-    private void ShowMessage(string message)
-    {
-        _text.text = message;
-        _group.alpha = 1f;
-        _shownAt = Time.realtimeSinceStartup;
-        gameObject.SetActive(true);
-    }
-
-    private void Update()
-    {
-        var fadeTime = Time.realtimeSinceStartup - _shownAt - HoldSeconds;
-        if (fadeTime <= 0f)
-            return;
-
-        _group.alpha = 1f - fadeTime / FadeSeconds;
-        if (_group.alpha <= 0f)
-            gameObject.SetActive(false);
     }
 }

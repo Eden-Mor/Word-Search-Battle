@@ -62,6 +62,9 @@ public class LobbyScreen : MonoBehaviour
             ? SettingsManager.RoundTheme
             : RoundThemes.All[Random.Range(0, RoundThemes.All.Length)];
         _wordCount = RoundThemes.WordCounts.Contains(SettingsManager.WordCount) ? SettingsManager.WordCount : SettingsManager.DefaultWordCount;
+        //Kept, so the lobby shows the same choice next time and "New page" on Results asks for it too.
+        SettingsManager.RoundTheme = _theme;
+        SettingsManager.WordCount = _wordCount;
         _readyAgainAt = 0f;
 
         RefreshHeader();
