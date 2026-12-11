@@ -20,8 +20,8 @@ public class BoardView : GameView
         ResultsScreen.Instance?.Hide();
     }
 
-    public override void GameEnding(int seconds)
-        => BattleScreen.Instance?.ShowCountdown(seconds);
+    public override void GameEnding(int seconds, bool timeUp)
+        => BattleScreen.Instance?.ShowCountdown(seconds, timeUp);
 
     public override void GameWon(EndData result)
         => GameEnd(result);

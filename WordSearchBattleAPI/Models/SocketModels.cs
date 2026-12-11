@@ -15,6 +15,7 @@ namespace WordSearchBattleAPI.Models
             => $"DataType: {DataType}, Data: {Data}";
     }
 
+    //The Start payload of older clients. The server now ignores it and starts with the room settings.
     public class GameSettingsItem
     {
         public int WordCount { get; set; } = 0;
@@ -22,6 +23,34 @@ namespace WordSearchBattleAPI.Models
 
         public override string ToString()
             => $"Words: {WordCount}, Theme: {Theme}";
+    }
+
+    //The room settings, both ways (SocketDataType.RoomSettings). The host sends the whole editable set it wants
+    //(the first block); the server answers everyone with what the settings now are, who the host is and the
+    //allowed ranges. The server never answers a bad request with an error, which would disconnect the client.
+    public class RoomSettingsItem
+    {
+        public int WordCount { get; set; }
+        //A theme from ThemeOptions, or empty for a random theme each round.
+        public string Theme { get; set; } = string.Empty;
+        public int MaxPlayers { get; set; }
+        public bool IsPublic { get; set; }
+        //0 means no time limit.
+        public int TimeLimitSeconds { get; set; }
+
+        //Server to client only; ignored when a client sends them.
+        public int MasterPlayerId { get; set; } = -1;
+        public List<string> ThemeOptions { get; set; } = [];
+        public int MinWordCount { get; set; }
+        //Already capped at the number of words the chosen theme has.
+        public int MaxWordCount { get; set; }
+        //Never below the seats taken now.
+        public int MinMaxPlayers { get; set; }
+        public int MaxMaxPlayers { get; set; }
+        public List<int> TimeLimitOptions { get; set; } = [];
+
+        public override string ToString()
+            => $"Words: {WordCount}, Theme: {(string.IsNullOrEmpty(Theme) ? "random" : Theme)}, Max players: {MaxPlayers}, Public: {IsPublic}, Time limit: {TimeLimitSeconds}s";
     }
 
     public class GameStartItem
@@ -33,11 +62,15 @@ namespace WordSearchBattleAPI.Models
         public List<WordItem> FoundWords { get; set; } = [];
         //The round's theme, as in DataWords.xml (e.g. FantasyCreatures), for the players' headers.
         public string? Theme { get; set; }
+        //Seconds left in the round, or 0 when the round has no time limit.
+        public int SecondsRemaining { get; set; }
     }
 
     public class GameEndingItem
     {
         public int SecondsRemaining { get; set; }
+        //The round ran out of time, rather than the last word being found.
+        public bool TimeUp { get; set; }
     }
 
     public class EndDataItem(List<PlayerResultInfo> playerResultInfos)
@@ -133,6 +166,9 @@ namespace WordSearchBattleAPI.Models
         public List<string> PlayerNames { get; set; } = [];
         public int PlayerCount { get; set; }
         public int MaxPlayers { get; set; }
+        //The host's settings: a theme, or empty for a random one each round, and the words per round.
+        public string Theme { get; set; } = string.Empty;
+        public int WordCount { get; set; }
     }
 
     public enum SocketDataType
@@ -150,5 +186,7 @@ namespace WordSearchBattleAPI.Models
         //Client to server: the player is leaving on purpose, remove them now instead of keeping their seat.
         Leave = 10,
         PlayerConnection = 11,
+        //Both ways: the host asks for room settings (RoomSettingsItem); the server sends everyone the settings as they now are.
+        RoomSettings = 12,
     }
 }

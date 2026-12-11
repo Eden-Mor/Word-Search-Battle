@@ -9,7 +9,8 @@ using WordSearchBattleShared.Models;
 
 //Battle (board NotebookBattle), in the Game canvas state: the letter board on a card, the round's theme and progress,
 //the word list (found words on the finder's marker, struck through, with their name) and the tally of finds.
-//Also the 3-2-1 before results (board NotebookStates): a circled number over the dimmed board.
+//Also the 3-2-1 before results (board NotebookStates): a circled number over the dimmed board, and the time left
+//when the host set a time limit.
 public class BattleScreen : MonoBehaviour
 {
     public static BattleScreen Instance { get; private set; }
@@ -28,12 +29,15 @@ public class BattleScreen : MonoBehaviour
 
     private TextMeshProUGUI _title;
     private TextMeshProUGUI _progress;
+    private TextMeshProUGUI _timer;
+    private int _timerShown = -1;
     private RectTransform _wordCard;
     private RectTransform _words;
     private RectTransform _tally;
 
     private CanvasGroup _letters;
     private RectTransform _countdown;
+    private TextMeshProUGUI _countdownMessage;
     private TextMeshProUGUI _countdownNumber;
     private float _countdownEnd = -1f;
 
@@ -70,6 +74,8 @@ public class BattleScreen : MonoBehaviour
 
     private void Update()
     {
+        UpdateTimer();
+
         if (_countdownEnd < 0f)
             return;
 
@@ -81,7 +87,32 @@ public class BattleScreen : MonoBehaviour
     private void OnRoundStarted()
     {
         HideCountdown();
+        _timerShown = -1;
         Refresh();
+    }
+
+    //"2:34 left", in pen for the last 30 seconds. Hidden when the round has no time limit.
+    private void UpdateTimer()
+    {
+        if (_timer == null)
+            return;
+
+        var endsAt = _data.RoundEndsAt;
+        if (endsAt < 0f)
+        {
+            if (_timer.gameObject.activeSelf)
+                _timer.gameObject.SetActive(false);
+            return;
+        }
+
+        var left = Mathf.Max(0, Mathf.CeilToInt(endsAt - Time.unscaledTime));
+        if (left == _timerShown && _timer.gameObject.activeSelf)
+            return;
+
+        _timerShown = left;
+        _timer.gameObject.SetActive(true);
+        _timer.text = $"{left / 60}:{left % 60:00} left";
+        _timer.GetComponent<ThemedGraphic>().Token = left <= 30 ? Tok.Pen : Tok.Ink;
     }
 
     //---- the board: the scene's Word Grid (letters, strokes, pen loop) on a card ----
@@ -114,8 +145,8 @@ public class BattleScreen : MonoBehaviour
 
         NbUI.Image(_countdown, "MessagePaper", NbSprites.Rounded(4f), Tok.Card).rectTransform
             .Place((BoardSize - 440f) / 2f, top, 440f, messageHeight);
-        NbUI.Text(_countdown, "Last word found! Results in…", NbFont.HandBold, 30f, Tok.Ink, TextAlignmentOptions.Center, "Message")
-            .rectTransform.Place(0f, top, BoardSize, messageHeight);
+        _countdownMessage = NbUI.Text(_countdown, "Last word found! Results in…", NbFont.HandBold, 30f, Tok.Ink, TextAlignmentOptions.Center, "Message");
+        _countdownMessage.rectTransform.Place(0f, top, BoardSize, messageHeight);
 
         var circleTop = top + messageHeight + gap;
         var paper = NbUI.Image(_countdown, "CirclePaper", NbSprites.Circle(190f), Tok.Card);
@@ -128,8 +159,10 @@ public class BattleScreen : MonoBehaviour
         _countdown.gameObject.SetActive(false);
     }
 
-    public void ShowCountdown(int seconds)
+    //timeUp: the round ran out of time, rather than the last word being found.
+    public void ShowCountdown(int seconds, bool timeUp = false)
     {
+        _countdownMessage.text = timeUp ? "Time's up! Results in…" : "Last word found! Results in…";
         _countdownEnd = Time.unscaledTime + Mathf.Max(1, seconds);
         _countdownNumber.text = Mathf.Max(1, seconds).ToString();
         _countdown.gameObject.SetActive(true);
@@ -154,7 +187,12 @@ public class BattleScreen : MonoBehaviour
         _title.ShrinkToFit(28f).rectTransform.Place(Right, 32f, RightWidth - 108f, 50f);
 
         _progress = NbUI.Text(page, "", NbFont.Hand, 20f, Tok.Muted, TextAlignmentOptions.TopLeft, "Progress");
-        _progress.rectTransform.Place(Right, 86f, RightWidth - 108f, 28f);
+        _progress.rectTransform.Place(Right, 86f, RightWidth - 130f, 28f);
+
+        //Under Leave, when the host set a time limit.
+        _timer = NbUI.Text(page, "", NbFont.HandBold, 22f, Tok.Ink, TextAlignmentOptions.TopRight, "Timer");
+        _timer.rectTransform.Place(Right + RightWidth - 124f, 84f, 124f, 30f);
+        _timer.gameObject.SetActive(false);
 
         NbUI.Button(page, "Leave", NbButtonStyle.Secondary, 18f, radius: 10f, shadow: Vector2.zero)
             .OnClick(() => _client.Disconnect())

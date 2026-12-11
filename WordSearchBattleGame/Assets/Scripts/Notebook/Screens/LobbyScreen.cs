@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using System.Drawing;
 using System.Linq;
@@ -9,12 +10,22 @@ using WordSearchBattleShared.API;
 using WordSearchBattleShared.Models;
 using Color = UnityEngine.Color;
 
-//The lobby (board NotebookLobby), in the Room Setup canvas state: the room code, the round's theme and word count,
-//who is in the room, and the six markers. "I'm ready!" starts the round for everyone (the server has no ready state).
+//The lobby (board NotebookLobby), in the Room Setup canvas state: the room code, the room settings (theme, word count,
+//player limit, time limit, listed or not), who is in the room, and the six markers. The settings are the server's:
+//only the host can change them, and a change shows once the server sends it back. Only the host starts the round.
 public class LobbyScreen : MonoBehaviour
 {
-    private const int Seats = 6;
+    //Seats shown before the server says how many the room has.
+    private const int DefaultSeats = 6;
+    //Seat rows built: the most players a room can have.
+    private const int MostSeats = 10;
+    private const float PlayersCardHeight = 578f;
+    private const float SeatsTop = 72f;
     private const float RowHeight = 58f;
+    private const float SettingsLeft = 120f;
+    private const float SettingsWidth = 330f;
+    //"Any theme": the server picks a theme at random each round.
+    private const string AnyTheme = "";
 
     private GameClient _client;
     private GameDataObject _data;
@@ -24,17 +35,40 @@ public class LobbyScreen : MonoBehaviour
     private Image _codeMarker;
     private TextMeshProUGUI _visibility;
 
-    private readonly List<NbCheckbox> _themeBoxes = new();
-    private readonly List<(int count, TextMeshProUGUI text, Image circle)> _counts = new();
-    private string _theme;
-    private int _wordCount;
+    private readonly List<(string theme, NbCheckbox box)> _themeBoxes = new();
+    private readonly List<(int count, Button button, CanvasGroup group, TextMeshProUGUI text, Image circle)> _counts = new();
+    //Shows a word count that is not one of the circled choices (e.g. 2 in a DEBUG server's new room).
+    private (RectTransform cell, TextMeshProUGUI text, Image circle) _otherCount;
+    private Stepper _maxPlayers;
+    private Stepper _timeLimit;
+    private NbCheckbox _listed;
+    private TextMeshProUGUI _hostNote;
 
     private TextMeshProUGUI _playersCount;
-    private readonly List<(Image swatch, ThemedGraphic swatchTheme, TextMeshProUGUI name, TextMeshProUGUI status)> _rows = new();
+    private RectTransform _playersCard;
+    private readonly List<SeatRow> _rows = new();
     private readonly List<(KnownColor color, CanvasGroup group, RectTransform body, TextMeshProUGUI tag, Button button)> _markers = new();
 
     private NbButton _ready;
     private float _readyAgainAt;
+
+    private class SeatRow
+    {
+        public RectTransform Row;
+        public Image Swatch;
+        public ThemedGraphic SwatchTheme;
+        public TextMeshProUGUI Name;
+        public TextMeshProUGUI Status;
+        public Image Rule;
+    }
+
+    //A label with "-" and "+" either side of a value. The buttons are hidden for players who are not the host.
+    private class Stepper
+    {
+        public TextMeshProUGUI Value;
+        public NbButton Minus;
+        public NbButton Plus;
+    }
 
     public static LobbyScreen Create(Transform parent, GameClient client, GameDataObject data)
     {
@@ -52,24 +86,15 @@ public class LobbyScreen : MonoBehaviour
 
         data.OnPlayerListChanged.AddListener((_, _) => screen.RefreshPlayers());
         data.RoomCodeChanged.AddListener(_ => screen.RefreshHeader());
+        data.RoomSettingsChanged += screen.RefreshAll;
         page.gameObject.SetActive(true);
         return screen;
     }
 
     private void OnEnable()
     {
-        _theme = RoundThemes.All.Contains(SettingsManager.RoundTheme)
-            ? SettingsManager.RoundTheme
-            : RoundThemes.All[Random.Range(0, RoundThemes.All.Length)];
-        _wordCount = RoundThemes.WordCounts.Contains(SettingsManager.WordCount) ? SettingsManager.WordCount : SettingsManager.DefaultWordCount;
-        //Kept, so the lobby shows the same choice next time and "New page" on Results asks for it too.
-        SettingsManager.RoundTheme = _theme;
-        SettingsManager.WordCount = _wordCount;
         _readyAgainAt = 0f;
-
-        RefreshHeader();
-        RefreshSettings();
-        RefreshPlayers();
+        RefreshAll();
         NotebookTheme.Changed += MarkHeaderDirty;
     }
 
@@ -79,10 +104,22 @@ public class LobbyScreen : MonoBehaviour
     private void MarkHeaderDirty()
         => _headerDirty = true;
 
+    private void RefreshAll()
+    {
+        if (_rows.Count == 0)
+            return;
+
+        RefreshHeader();
+        RefreshSettings();
+        RefreshPlayers();
+    }
+
+    private bool IsHost => _data.CanStart(_client.PlayerDetails.PlayerId);
+
     private void Update()
     {
-        //"I'm ready!" rests a moment after a click, so a double click does not start two rounds.
-        var ready = Time.unscaledTime >= _readyAgainAt;
+        //The start button rests a moment after a click, so a double click does not start two rounds.
+        var ready = IsHost && Time.unscaledTime >= _readyAgainAt;
         if (_ready.Interactable != ready)
             _ready.Interactable = ready;
     }
@@ -113,10 +150,11 @@ public class LobbyScreen : MonoBehaviour
         _code.text = string.IsNullOrEmpty(_data._roomCode) ? "····" : _data._roomCode;
         _headerDirty = true;
 
-        //Only the player who made the room knows if it is listed.
-        _visibility.text = !_data.CreatedRoom
+        //Servers without room settings do not say; then only the player who made the room knows.
+        bool? isPublic = _data.HasRoomSettings ? _data.RoomSettings.IsPublic : _data.CreatedRoom ? _data._isPublicRoom : null;
+        _visibility.text = isPublic == null
             ? "share the code with friends"
-            : _data._isPublicRoom ? "public · share the code with friends" : "private · share the code with friends";
+            : isPublic.Value ? "public · share the code with friends" : "private · share the code with friends";
     }
 
     //Text is measured a frame late: TMP cannot measure before it is awake.
@@ -140,107 +178,225 @@ public class LobbyScreen : MonoBehaviour
         _code.rectTransform.Place(left + roomWidth + 20f, 0f, codeWidth + 10f, 60f);
     }
 
-    //---- left: theme and word count ----
+    //---- left: the room settings ----
 
     private void BuildSettings(RectTransform page)
     {
         NbUI.Text(page, "Theme", NbFont.HandBold, 28f, Tok.Ink, TextAlignmentOptions.MidlineLeft, "ThemeHeading")
-            .rectTransform.Place(120f, 102f, 330f, 42f);
+            .rectTransform.Place(SettingsLeft, 96f, SettingsWidth, 40f);
 
-        for (var i = 0; i < RoundThemes.All.Length; i++)
+        //"Any theme" first, then the server's themes, two to a row.
+        var themes = new[] { AnyTheme }.Concat(RoundThemes.All).ToArray();
+        for (var i = 0; i < themes.Length; i++)
         {
-            var theme = RoundThemes.All[i];
-            var box = NbUI.Checkbox(page, RoundThemes.Display(theme), 18f, 19f, theme);
-            box.Rect().Place(120f + (i % 2) * (157f + 16f), 152f + (i / 2) * 36f, 157f, 34f);
+            var theme = themes[i];
+            var label = theme == AnyTheme ? "Any theme" : RoundThemes.Display(theme);
+            var box = NbUI.Checkbox(page, label, 18f, 19f, theme == AnyTheme ? "AnyTheme" : theme);
+            box.Rect().Place(SettingsLeft + (i % 2) * (157f + 16f), 138f + (i / 2) * 32f, 157f, 30f);
             box.Toggle.onValueChanged.RemoveAllListeners();
-            box.Toggle.onValueChanged.AddListener(_ =>
-            {
-                //A checklist with one tick: picking a theme moves the tick there.
-                _theme = theme;
-                SettingsManager.RoundTheme = theme;
-                RefreshSettings();
-            });
-            _themeBoxes.Add(box);
+            box.Toggle.onValueChanged.AddListener(_ => ChangeSettings((ref RoomSettingsItem s) => s.Theme = theme));
+            _themeBoxes.Add((theme, box));
         }
 
-        NbUI.Text(page, "How many words?", NbFont.HandBold, 28f, Tok.Ink, TextAlignmentOptions.MidlineLeft, "CountHeading")
-            .rectTransform.Place(120f, 384f, 330f, 42f);
+        NbUI.Text(page, "How many words?", NbFont.HandBold, 26f, Tok.Ink, TextAlignmentOptions.MidlineLeft, "CountHeading")
+            .rectTransform.Place(SettingsLeft, 368f, SettingsWidth, 38f);
 
-        var x = 120f;
+        var x = SettingsLeft;
         foreach (var count in RoundThemes.WordCounts)
         {
-            var label = count.ToString();
-            var width = label.Length * 16f + 20f;
-            var cell = NbUI.Rect($"Count{count}", page).Place(x, 434f, width, 44f);
-
-            var circle = NbUI.Image(cell, "Circle", NbSprites.PenEllipse(width + 10f, 46f, 2.5f), Tok.Pen);
-            circle.rectTransform.sizeDelta = new Vector2(width + 10f, 46f);
-            circle.rectTransform.Rotate(-2f);
-
-            var text = NbUI.Text(cell, label, NbFont.MonoBold, 26f, Tok.Ink, TextAlignmentOptions.Center, "Number");
-            text.rectTransform.Stretch();
-
-            var hit = cell.gameObject.AddComponent<Image>();
-            hit.color = Color.clear;
+            var (cell, text, circle) = CountCell(page, count.ToString(), x);
+            var group = cell.gameObject.AddComponent<CanvasGroup>();
             var button = cell.gameObject.AddComponent<Button>();
             button.transition = Selectable.Transition.None;
-            button.targetGraphic = hit;
+            button.targetGraphic = cell.GetComponent<Image>();
             var chosen = count;
-            button.onClick.AddListener(() =>
-            {
-                _wordCount = chosen;
-                SettingsManager.WordCount = chosen;
-                RefreshSettings();
-            });
+            button.onClick.AddListener(() => ChangeSettings((ref RoomSettingsItem s) => s.WordCount = chosen));
 
-            _counts.Add((count, text, circle));
-            x += width + 18f;
+            _counts.Add((count, button, group, text, circle));
+            x += cell.sizeDelta.x + 18f;
         }
+        _otherCount = CountCell(page, "", x);
+
+        _maxPlayers = BuildStepper(page, "Players", 460f,
+            () => ChangeSettings((ref RoomSettingsItem s) => s.MaxPlayers--),
+            () => ChangeSettings((ref RoomSettingsItem s) => s.MaxPlayers++));
+        _timeLimit = BuildStepper(page, "Time limit", 506f,
+            () => ChangeSettings((ref RoomSettingsItem s) => s.TimeLimitSeconds = StepTimeLimit(s, -1)),
+            () => ChangeSettings((ref RoomSettingsItem s) => s.TimeLimitSeconds = StepTimeLimit(s, +1)));
+
+        _listed = NbUI.Checkbox(page, "List in open rooms", 22f, 21f, "Listed");
+        _listed.Rect().Place(SettingsLeft, 554f, SettingsWidth, 36f);
+        _listed.Toggle.onValueChanged.RemoveAllListeners();
+        _listed.Toggle.onValueChanged.AddListener(on => ChangeSettings((ref RoomSettingsItem s) => s.IsPublic = on));
+
+        _hostNote = NbUI.Text(page, "", NbFont.Hand, 19f, Tok.Muted, TextAlignmentOptions.MidlineLeft, "HostNote");
+        _hostNote.rectTransform.Place(SettingsLeft, 602f, SettingsWidth, 30f);
+    }
+
+    //A number with a pen circle around it when chosen.
+    private static (RectTransform cell, TextMeshProUGUI text, Image circle) CountCell(RectTransform page, string label, float x)
+    {
+        //An empty label is the cell for other counts: room for two digits.
+        var width = (label.Length == 0 ? 2 : label.Length) * 16f + 20f;
+        var cell = NbUI.Rect($"Count{label}", page).Place(x, 410f, width, 42f);
+
+        var circle = NbUI.Image(cell, "Circle", NbSprites.PenEllipse(width + 10f, 44f, 2.5f), Tok.Pen);
+        circle.rectTransform.sizeDelta = new Vector2(width + 10f, 44f);
+        circle.rectTransform.Rotate(-2f);
+
+        var text = NbUI.Text(cell, label, NbFont.MonoBold, 26f, Tok.Ink, TextAlignmentOptions.Center, "Number");
+        text.rectTransform.Stretch();
+
+        var hit = cell.gameObject.AddComponent<Image>();
+        hit.color = Color.clear;
+        return (cell, text, circle);
+    }
+
+    private static Stepper BuildStepper(RectTransform page, string label, float y, Action minus, Action plus)
+    {
+        NbUI.Text(page, label, NbFont.HandBold, 24f, Tok.Ink, TextAlignmentOptions.MidlineLeft, label + "Label")
+            .rectTransform.Place(SettingsLeft, y, 130f, 38f);
+
+        var stepper = new Stepper
+        {
+            Minus = NbUI.Button(page, "-", NbButtonStyle.Secondary, 24f, radius: 8f, shadow: Vector2.zero, name: label + "Minus").OnClick(minus),
+            Value = NbUI.Text(page, "", NbFont.MonoBold, 22f, Tok.Ink, TextAlignmentOptions.Center, label + "Value"),
+            Plus = NbUI.Button(page, "+", NbButtonStyle.Secondary, 24f, radius: 8f, shadow: Vector2.zero, name: label + "Plus").OnClick(plus),
+        };
+        stepper.Minus.Rect.Place(SettingsLeft + 140f, y + 1f, 36f, 36f);
+        stepper.Value.rectTransform.Place(SettingsLeft + 180f, y, 100f, 38f);
+        stepper.Plus.Rect.Place(SettingsLeft + 284f, y + 1f, 36f, 36f);
+        return stepper;
+    }
+
+    private static int StepTimeLimit(RoomSettingsItem settings, int step)
+    {
+        var options = settings.TimeLimitOptions;
+        if (options == null || options.Count == 0)
+            return settings.TimeLimitSeconds;
+
+        var index = options.IndexOf(settings.TimeLimitSeconds);
+        return options[Mathf.Clamp(index + step, 0, options.Count - 1)];
+    }
+
+    private static string TimeLimitText(int seconds)
+        => seconds <= 0 ? "Off" : seconds % 60 == 0 ? $"{seconds / 60} min" : $"{seconds / 60}:{seconds % 60:00}";
+
+    private delegate void SettingsChange(ref RoomSettingsItem settings);
+
+    //The host asks for the settings the server last sent with one thing changed. Nothing changes on screen until the
+    //server sends them back, so the controls are put back to the server's settings straight away.
+    private void ChangeSettings(SettingsChange change)
+    {
+        if (_data.HasRoomSettings && IsHost)
+        {
+            var settings = _data.RoomSettings;
+            change(ref settings);
+            _client.SendRoomSettings(settings);
+        }
+
+        RefreshSettings();
     }
 
     private void RefreshSettings()
     {
-        for (var i = 0; i < _themeBoxes.Count; i++)
-            _themeBoxes[i].IsOn = RoundThemes.All[i] == _theme;
+        if (_hostNote == null)
+            return;
 
-        foreach (var (count, text, circle) in _counts)
+        var known = _data.HasRoomSettings;
+        var settings = _data.RoomSettings;
+        var canEdit = known && IsHost;
+
+        foreach (var (theme, box) in _themeBoxes)
         {
-            var on = count == _wordCount;
+            box.IsOn = known && (settings.Theme ?? AnyTheme) == theme;
+            box.Toggle.interactable = canEdit;
+        }
+
+        var isPreset = false;
+        foreach (var (count, button, group, text, circle) in _counts)
+        {
+            var on = known && count == settings.WordCount;
+            isPreset |= on;
             circle.enabled = on;
             text.GetComponent<ThemedGraphic>().Token = on ? Tok.Pen : Tok.Ink;
+
+            //A count the chosen theme has too few words for is faded.
+            var allowed = !known || (count >= settings.MinWordCount && count <= settings.MaxWordCount);
+            group.alpha = allowed ? 1f : 0.35f;
+            button.interactable = canEdit && allowed;
         }
+
+        var showOther = known && !isPreset && settings.WordCount > 0;
+        _otherCount.cell.gameObject.SetActive(showOther);
+        _otherCount.text.text = showOther ? settings.WordCount.ToString() : string.Empty;
+        _otherCount.text.GetComponent<ThemedGraphic>().Token = Tok.Pen;
+
+        RefreshStepper(_maxPlayers, known ? settings.MaxPlayers.ToString() : "-", canEdit,
+                       known && settings.MaxPlayers > settings.MinMaxPlayers, known && settings.MaxPlayers < settings.MaxMaxPlayers);
+
+        var options = settings.TimeLimitOptions ?? new List<int>();
+        var limitIndex = options.IndexOf(settings.TimeLimitSeconds);
+        RefreshStepper(_timeLimit, known ? TimeLimitText(settings.TimeLimitSeconds) : "-", canEdit,
+                       limitIndex > 0, limitIndex >= 0 && limitIndex < options.Count - 1);
+
+        _listed.IsOn = known && settings.IsPublic;
+        _listed.Toggle.interactable = canEdit;
+
+        _hostNote.text = !known ? string.Empty : IsHost ? "You're the host: you pick the settings." : "Only the host can change these.";
+    }
+
+    private static void RefreshStepper(Stepper stepper, string value, bool canEdit, bool canGoDown, bool canGoUp)
+    {
+        stepper.Value.text = value;
+        stepper.Minus.gameObject.SetActive(canEdit);
+        stepper.Plus.gameObject.SetActive(canEdit);
+        stepper.Minus.Interactable = canGoDown;
+        stepper.Plus.Interactable = canGoUp;
     }
 
     //---- middle: the players ----
 
     private void BuildPlayers(RectTransform page)
     {
-        const float w = 412f, h = 578f;
-        var card = NbUI.Card(page, "Players", 6f, new Vector2(5f, 6f)).Place(486f, 102f, w, h);
+        const float w = 412f;
+        _playersCard = NbUI.Card(page, "Players", 6f, new Vector2(5f, 6f)).Place(486f, 102f, w, PlayersCardHeight);
 
-        NbUI.Text(card, "Players", NbFont.HandBold, 28f, Tok.Ink, TextAlignmentOptions.MidlineLeft, "Heading")
+        NbUI.Text(_playersCard, "Players", NbFont.HandBold, 28f, Tok.Ink, TextAlignmentOptions.MidlineLeft, "Heading")
             .rectTransform.Place(28f, 22f, 120f, 42f);
-        _playersCount = NbUI.Text(card, "", NbFont.Hand, 20f, Tok.Muted, TextAlignmentOptions.MidlineLeft, "Count");
+        _playersCount = NbUI.Text(_playersCard, "", NbFont.Hand, 20f, Tok.Muted, TextAlignmentOptions.MidlineLeft, "Count");
         _playersCount.rectTransform.Place(138f, 26f, 160f, 38f);
 
-        for (var i = 0; i < Seats; i++)
+        for (var i = 0; i < MostSeats; i++)
         {
-            var y = 72f + i * RowHeight;
-            var row = NbUI.Rect($"Seat{i + 1}", card).Place(28f, y, w - 56f, RowHeight);
+            var row = new SeatRow { Row = NbUI.Rect($"Seat{i + 1}", _playersCard) };
+            row.Swatch = NbUI.Swatch(row.Row, Color.white, 44f, 20f);
+            row.SwatchTheme = ThemedGraphic.Apply(row.Swatch, Tok.Empty);
+            row.Name = NbUI.Text(row.Row, "", NbFont.Hand, 24f, Tok.Ink, TextAlignmentOptions.MidlineLeft, "Name").Ellipsis();
+            row.Name.ShrinkToFit(16f);
+            row.Status = NbUI.Text(row.Row, "", NbFont.HandBold, 19f, Tok.Muted, TextAlignmentOptions.MidlineRight, "Status");
+            row.Rule = NbUI.Image(row.Row, "Rule", null, Tok.Rule);
+            _rows.Add(row);
+        }
 
-            var swatch = NbUI.Swatch(row, Color.white, 44f, 20f);
-            swatch.rectTransform.Place(0f, (RowHeight - 20f) / 2f, 44f, 20f).Rotate(-4f);
-            var swatchTheme = ThemedGraphic.Apply(swatch, Tok.Empty);
+        LayoutSeats(DefaultSeats);
+    }
 
-            var name = NbUI.Text(row, "", NbFont.Hand, 24f, Tok.Ink, TextAlignmentOptions.MidlineLeft, "Name").Ellipsis();
-            name.rectTransform.Place(60f, 0f, w - 56f - 60f - 90f, RowHeight);
+    //Shows as many seats as the room has, smaller when there are more than fit at full height.
+    private void LayoutSeats(int seats)
+    {
+        const float w = 412f - 56f;
+        var height = Mathf.Min(RowHeight, (PlayersCardHeight - SeatsTop - 18f) / seats);
 
-            var status = NbUI.Text(row, "", NbFont.HandBold, 19f, Tok.Muted, TextAlignmentOptions.MidlineRight, "Status");
-            status.rectTransform.Place(w - 56f - 90f, 0f, 90f, RowHeight);
-
-            NbUI.Image(row, "Rule", null, Tok.Rule).rectTransform.Place(0f, RowHeight - 1.5f, w - 56f, 1.5f);
-
-            _rows.Add((swatch, swatchTheme, name, status));
+        for (var i = 0; i < _rows.Count; i++)
+        {
+            var row = _rows[i];
+            row.Row.gameObject.SetActive(i < seats);
+            row.Row.Place(28f, SeatsTop + i * height, w, height);
+            row.Swatch.rectTransform.Place(0f, (height - 20f) / 2f, 44f, 20f).Rotate(-4f);
+            row.Name.rectTransform.Place(60f, 0f, w - 60f - 90f, height);
+            row.Status.rectTransform.Place(w - 90f, 0f, 90f, height);
+            row.Rule.rectTransform.Place(0f, height - 1.5f, w, 1.5f);
         }
     }
 
@@ -251,39 +407,48 @@ public class LobbyScreen : MonoBehaviour
 
         var players = _data._playerList ?? new List<PlayerInfo>();
         var selfId = _client.PlayerDetails.PlayerId;
-        _playersCount.text = $"{players.Count} of {Seats}";
+        var hostId = _data.HostPlayerId;
+        var seats = Mathf.Clamp(Mathf.Max(_data.HasRoomSettings ? _data.RoomSettings.MaxPlayers : DefaultSeats, players.Count), 1, MostSeats);
+        LayoutSeats(seats);
+        _playersCount.text = $"{players.Count} of {seats}";
 
-        for (var i = 0; i < _rows.Count; i++)
+        for (var i = 0; i < seats; i++)
         {
-            var (swatch, themedSwatch, name, status) = _rows[i];
+            var row = _rows[i];
 
             if (i >= players.Count)
             {
-                themedSwatch.enabled = true;
-                themedSwatch.Token = Tok.Empty;
-                name.text = "empty seat";
-                name.GetComponent<ThemedGraphic>().Token = Tok.Faint;
-                status.text = string.Empty;
+                row.SwatchTheme.enabled = true;
+                row.SwatchTheme.Token = Tok.Empty;
+                row.Name.text = "empty seat";
+                row.Name.GetComponent<ThemedGraphic>().Token = Tok.Faint;
+                row.Status.text = string.Empty;
                 continue;
             }
 
             var player = players[i];
             var hasColor = MarkerPalette.HasColor(player.ColorEnum);
-            themedSwatch.enabled = !hasColor;
+            row.SwatchTheme.enabled = !hasColor;
             if (hasColor)
-                swatch.color = MarkerPalette.ToColor(player.ColorEnum);
+                row.Swatch.color = MarkerPalette.ToColor(player.ColorEnum);
             else
-                themedSwatch.Token = Tok.Empty;
+                row.SwatchTheme.Token = Tok.Empty;
 
-            name.text = player.PlayerId == selfId ? $"{player.PlayerName} (you)" : player.PlayerName;
-            name.GetComponent<ThemedGraphic>().Token = player.Disconnected ? Tok.Faint : Tok.Ink;
-            status.text = player.Disconnected ? "away…" : string.Empty;
+            var tags = new List<string>();
+            if (player.PlayerId == selfId)
+                tags.Add("you");
+            if (player.PlayerId == hostId)
+                tags.Add("host");
+            row.Name.text = tags.Count == 0 ? player.PlayerName : $"{player.PlayerName} ({string.Join(", ", tags)})";
+            row.Name.GetComponent<ThemedGraphic>().Token = player.Disconnected ? Tok.Faint : Tok.Ink;
+            row.Status.text = player.Disconnected ? "away…" : string.Empty;
         }
 
         RefreshMarkers(players, selfId);
+        RefreshReady();
     }
 
-    //---- right: pick your marker, I'm ready! ----
+    //---- right: pick your marker, start ----
 
     private void BuildMarkers(RectTransform page)
     {
@@ -314,7 +479,7 @@ public class LobbyScreen : MonoBehaviour
             _markers.Add((color, group, body, tag, button));
         }
 
-        _ready = NbUI.Button(page, "I'm ready!", NbButtonStyle.Ready, 28f, radius: 14f, name: "Ready")
+        _ready = NbUI.Button(page, "Start the round", NbButtonStyle.Ready, 28f, radius: 14f, name: "Ready")
             .OnClick(Ready);
         _ready.Rect.Place(934f, 616f, 290f, 64f);
     }
@@ -335,6 +500,15 @@ public class LobbyScreen : MonoBehaviour
         }
     }
 
+    //The host starts the round for everyone; the others wait for them.
+    private void RefreshReady()
+    {
+        if (_ready == null)
+            return;
+
+        _ready.Label.text = IsHost ? "Start the round" : "Waiting for the host…";
+    }
+
     private void PickMarker(KnownColor color)
     {
         var players = _data._playerList ?? new List<PlayerInfo>();
@@ -346,10 +520,13 @@ public class LobbyScreen : MonoBehaviour
 
     private void Ready()
     {
+        if (!IsHost)
+            return;
+
         _readyAgainAt = Time.unscaledTime + 2f;
         _ready.Interactable = false;
-        //The server may not say which theme it chose (servers before this redesign); we know what we asked for.
-        _data.RequestedTheme = _theme;
-        _client.SendGameStart(_theme, _wordCount);
+        //The server may not say which theme it chose (servers before the Notebook redesign).
+        _data.RequestedTheme = _data.HasRoomSettings ? _data.RoomSettings.Theme : string.Empty;
+        _client.SendGameStart();
     }
 }

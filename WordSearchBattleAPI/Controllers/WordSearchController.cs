@@ -23,7 +23,7 @@ namespace WordSearchBattleAPI.Controllers
 
             var sessions = await context.GameSessions
                                         .Where(x => x.IsPublic && !string.IsNullOrEmpty(x.RoomCode) && listedStatuses.Contains(x.GameSessionStatusCode))
-                                        .Select(x => new { x.GameSessionId, RoomCode = x.RoomCode!, x.MaxPlayers })
+                                        .Select(x => new { x.GameSessionId, RoomCode = x.RoomCode!, x.MaxPlayers, x.Theme, x.WordCount })
                                         .ToListAsync(token);
 
             var sessionIds = sessions.Select(x => x.GameSessionId).ToList();
@@ -46,6 +46,8 @@ namespace WordSearchBattleAPI.Controllers
                                 PlayerNames = playerNames,
                                 PlayerCount = playerNames.Count,
                                 MaxPlayers = x.MaxPlayers,
+                                Theme = x.Theme,
+                                WordCount = x.WordCount,
                             };
                         })
                         //Rooms with a free seat first.

@@ -33,9 +33,22 @@ namespace WordSearchBattleAPI.Algorithm
             return words;
         }
 
+        //DataWords.xml does not change while the API runs, so it is read once.
+        private static readonly Lazy<List<string>> themeList = new(ReadThemeList);
+        private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, int> distinctWordCounts = new();
+
+        //A copy, so callers cannot change the cached list.
         public static List<string> GetThemeList()
+            => [.. themeList.Value];
+
+        //How many different words a theme has: the most a round of that theme can ask for (SetSizeList never ends
+        //if asked for more). 0 for an unknown theme.
+        public static int CountDistinctWords(string theme)
+            => distinctWordCounts.GetOrAdd(theme, name => SeperateWords(SanitiseWords(LoadListWords(name))).Distinct().Count());
+
+        private static List<string> ReadThemeList()
         {
-            using var xmlStream = new FileStream(WORD_LIST_LOCATION, FileMode.Open);
+            using var xmlStream = new FileStream(WORD_LIST_LOCATION, FileMode.Open, FileAccess.Read, FileShare.Read);
 
             XmlDocument doc = new();
             doc.Load(xmlStream);
@@ -54,7 +67,7 @@ namespace WordSearchBattleAPI.Algorithm
 
         private static string LoadListWords(string nameListWords)
         {
-            using var xmlStream = new FileStream(WORD_LIST_LOCATION, FileMode.Open);
+            using var xmlStream = new FileStream(WORD_LIST_LOCATION, FileMode.Open, FileAccess.Read, FileShare.Read);
 
             XmlDocument doc = new();
             doc.Load(xmlStream);
@@ -84,6 +97,9 @@ namespace WordSearchBattleAPI.Algorithm
         }
         private static string[] SetSizeList(string[] arrayWords, int sizeList)
         {
+            //Never ask for more different words than the list has: the loop below would never end.
+            sizeList = Math.Min(sizeList, arrayWords.Distinct().Count());
+
             bool wordAdded = false;
             List<string> listWords = new List<string>();
 

@@ -45,6 +45,7 @@ namespace WordSearchBattleShared.API
         public Action<PlayerConnectionItem> OnPlayerConnection;
         public Action<GameEndingItem> OnGameEnding;
         public Action<EndData> OnGameComplete;
+        public Action<RoomSettingsItem> OnRoomSettings;
         public PlayerInfo PlayerDetails = new();
 
         [SerializeField]
@@ -104,6 +105,8 @@ namespace WordSearchBattleShared.API
             {
                 Disconnect();
                 this.local = local;
+                if (_gameDataObject != null)
+                    _gameDataObject.ClearRoomSettings();
                 OpenSocket(rejoin: false);
                 SendJoinRequest(playerJoinInfo);
             }
@@ -438,13 +441,16 @@ namespace WordSearchBattleShared.API
             SendGameData(data);
         }
 
-        //Another round with the theme and word count this player last chose.
+        //Starts a round for everyone in the room, with the room settings. Only the host may; the server ignores anyone else.
+        //The theme and word count are sent for servers without room settings; newer ones ignore them.
         public void SendGameStart()
-            => SendGameStart(SettingsManager.RoundTheme, SettingsManager.WordCount);
+        {
+            var settings = _gameDataObject != null && _gameDataObject.HasRoomSettings ? _gameDataObject.RoomSettings : default;
+            SendGameStart(settings.Theme, settings.WordCount);
+        }
 
-        //Starts a round for everyone in the room. The server picks a random theme for an unknown one,
-        //and 10 words for a count of 0.
-        public void SendGameStart(string theme, int wordCount)
+        //A server without room settings picks a random theme for an unknown one, and 10 words for a count of 0.
+        private void SendGameStart(string theme, int wordCount)
         {
             GameSettingsItem gameSettings = new()
             {
@@ -460,6 +466,29 @@ namespace WordSearchBattleShared.API
 
             var data = JsonUtility.ToJson(sessionData);
             SendGameData(data);
+        }
+
+        //Asks for new room settings (the host only). Nothing changes here until the server sends the settings back,
+        //so the screen always shows what the server has.
+        public void SendRoomSettings(RoomSettingsItem settings)
+        {
+            //Only the settings a host chooses; the server works out the rest.
+            var request = new RoomSettingsItem
+            {
+                WordCount = settings.WordCount,
+                Theme = settings.Theme ?? string.Empty,
+                MaxPlayers = settings.MaxPlayers,
+                IsPublic = settings.IsPublic,
+                TimeLimitSeconds = settings.TimeLimitSeconds,
+            };
+
+            SessionData sessionData = new()
+            {
+                DataType = SocketDataType.RoomSettings,
+                Data = JsonUtility.ToJson(request)
+            };
+
+            SendGameData(JsonUtility.ToJson(sessionData));
         }
 
         private void HandleSocketReceivedMessage(SessionData message)
@@ -516,6 +545,10 @@ namespace WordSearchBattleShared.API
 
                 case SocketDataType.PlayerConnection:
                     ReceivedPlayerConnection(message.Data);
+                    break;
+
+                case SocketDataType.RoomSettings:
+                    OnRoomSettings?.Invoke(JsonUtility.FromJson<RoomSettingsItem>(message.Data));
                     break;
             }
         }

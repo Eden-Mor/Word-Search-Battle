@@ -1,5 +1,6 @@
 ﻿using System.ComponentModel.DataAnnotations;
 using System.ComponentModel.DataAnnotations.Schema;
+using WordSearchBattleAPI.Managers;
 using WordSearchBattleShared.Enums;
 
 namespace WordSearchBattleAPI.Models
@@ -23,6 +24,12 @@ namespace WordSearchBattleAPI.Models
         public List<string>? WordList { get; set; }
         public bool IsPublic { get; set; } = true;
         public int MaxPlayers { get; set; } = DefaultMaxPlayers;
+        //Room settings the host chooses in the lobby (see RoomSettingsRules). Read when a round starts.
+        public int WordCount { get; set; } = RoomSettingsRules.DefaultWordCount;
+        //A theme from DataWords.xml, or empty for a random theme each round.
+        public string Theme { get; set; } = string.Empty;
+        //0 means no time limit.
+        public int TimeLimitSeconds { get; set; }
     }
 
     //One row per player in a live room. Removed when the player leaves or the room is removed.

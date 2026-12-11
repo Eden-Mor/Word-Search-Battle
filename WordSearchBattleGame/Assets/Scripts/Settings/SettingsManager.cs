@@ -8,15 +8,13 @@ public static class SettingsManager
     private const string VolumeKey = "Settings.Volume";
     private const string MutedKey = "Settings.Muted";
     private const string PlayerNameKey = "Settings.PlayerName";
-    private const string RoundThemeKey = "Settings.RoundTheme";
-    private const string WordCountKey = "Settings.WordCount";
 
-    //Keys of the colour settings the Notebook papers replaced. Deleted on load so they do not linger.
-    private static readonly string[] RetiredKeys = { "Settings.FontColor", "Settings.BackgroundColor" };
+    //Keys of settings that are gone, deleted on load so they do not linger: the colour settings the Notebook papers
+    //replaced, and the round theme and word count, which are now the room's settings, chosen by its host.
+    private static readonly string[] RetiredKeys = { "Settings.FontColor", "Settings.BackgroundColor", "Settings.RoundTheme", "Settings.WordCount" };
 
     public const float DefaultVolume = 0.8f;
     public const ThemeMode DefaultTheme = ThemeMode.MatchDevice;
-    public const int DefaultWordCount = 10;
 
     //Raised after any setting changes, so open screens can update live.
     public static event Action Changed;
@@ -101,27 +99,6 @@ public static class SettingsManager
         set
         {
             PlayerPrefs.SetString(PlayerNameKey, value ?? string.Empty);
-            PlayerPrefs.Save();
-        }
-    }
-
-    //The theme and word count last picked in the lobby (server theme names, e.g. FantasyCreatures).
-    public static string RoundTheme
-    {
-        get => PlayerPrefs.GetString(RoundThemeKey, string.Empty);
-        set
-        {
-            PlayerPrefs.SetString(RoundThemeKey, value ?? string.Empty);
-            PlayerPrefs.Save();
-        }
-    }
-
-    public static int WordCount
-    {
-        get => PlayerPrefs.GetInt(WordCountKey, DefaultWordCount);
-        set
-        {
-            PlayerPrefs.SetInt(WordCountKey, value);
             PlayerPrefs.Save();
         }
     }

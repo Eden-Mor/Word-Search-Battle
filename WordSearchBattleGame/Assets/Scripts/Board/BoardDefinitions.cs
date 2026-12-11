@@ -15,7 +15,8 @@ namespace WordSearchBattle.Scripts
     {
         public abstract void AddPlayerJoinedText(string text);
         public abstract void StartGame();
-        public abstract void GameEnding(int seconds);
+        //timeUp: the round ran out of time, rather than the last word being found.
+        public abstract void GameEnding(int seconds, bool timeUp);
         public abstract void GameLost(EndData result);
         public abstract void GameTie(EndData result);
         public abstract void GameWon(EndData result);

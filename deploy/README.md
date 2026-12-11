@@ -162,7 +162,7 @@ docker --context docker-serverbox compose -f deploy/compose.yaml up -d --build
 SQL for the database that already exists. Those scripts are in `db/migrations/`
 and are safe to run more than once. Run any new one **before** deploying the API
 that needs it (the old API keeps working with the new tables), from the
-repository root:
+repository root (shown for `001-room-list.sql`; use the new script's name):
 
 ```powershell
 docker --context docker-serverbox compose -f deploy/compose.yaml cp deploy/db/migrations/001-room-list.sql db:/tmp/migration.sql
@@ -172,6 +172,7 @@ docker --context docker-serverbox compose -f deploy/compose.yaml exec db psql -U
 | Script | For | What it does |
 |---|---|---|
 | `001-room-list.sql` | #22, room list from the database | `MaxPlayers` on `GameSessions`; `PlayerGameSessions` rebuilt with its own key and `PlayerName` (it only holds live rooms, so nothing is lost) |
+| `002-room-settings.sql` | #19, room settings chosen by the host | `WordCount` (default 10), `Theme` (default `''`, a random theme each round) and `TimeLimitSeconds` (default 0, no limit) on `GameSessions` |
 
 `001-room-list.sql` is:
 

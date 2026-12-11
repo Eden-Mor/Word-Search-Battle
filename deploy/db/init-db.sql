@@ -20,7 +20,10 @@ CREATE TABLE IF NOT EXISTS "gameData"."GameSessions" (
     "LetterGrid"            text,
     "WordList"              text[],
     "IsPublic"              boolean NOT NULL DEFAULT true,
-    "MaxPlayers"            integer NOT NULL DEFAULT 6
+    "MaxPlayers"            integer NOT NULL DEFAULT 6,
+    "WordCount"             integer NOT NULL DEFAULT 10,
+    "Theme"                 text    NOT NULL DEFAULT '',
+    "TimeLimitSeconds"      integer NOT NULL DEFAULT 0
 );
 
 -- One row per player in a live room (PlayerId is the id within the room, not

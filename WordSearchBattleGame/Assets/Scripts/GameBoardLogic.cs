@@ -58,7 +58,8 @@ public class GameBoardLogic
         _gameClient.OnPlayerConnection = item => _gameDataObject.SetPlayerDisconnected(item.PlayerId, item.Disconnected);
         _gameClient.OnWordComplete = item => { if (IsShowingBoard()) MarkWord(item, playSound: true); };
         _gameClient.OnColorPicked = ColorPicked;
-        _gameClient.OnGameEnding = item => { if (IsShowingBoard()) _gameView.GameEnding(item.SecondsRemaining); };
+        _gameClient.OnGameEnding = item => { if (IsShowingBoard()) _gameView.GameEnding(item.SecondsRemaining, item.TimeUp); };
+        _gameClient.OnRoomSettings = _gameDataObject.SetRoomSettings;
         _gameClient.OnGameComplete = result => { if (IsShowingBoard()) GameComplete(result); };
     }
 
@@ -158,7 +159,8 @@ public class GameBoardLogic
         var theme = string.IsNullOrEmpty(gameStartInfo.Theme) ? _gameDataObject.RequestedTheme : gameStartInfo.Theme;
         _gameDataObject.StartRound(gameStartInfo.WordList,
                                    GridArrayHelper.ConvertToCharArray(gameStartInfo.LetterGrid, '|'),
-                                   theme);
+                                   theme,
+                                   gameStartInfo.SecondsRemaining);
 
         _gameView.StartGame();
         SetupGame();

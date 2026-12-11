@@ -32,6 +32,7 @@ public class ResultsScreen : MonoBehaviour
     private RectTransform _rows;
     private RectTransform _notes;
     private TextMeshProUGUI _notesText;
+    private NbButton _newPage;
 
     public static ResultsScreen Create(Transform parent, GameClient client, GameDataObject data)
     {
@@ -45,6 +46,8 @@ public class ResultsScreen : MonoBehaviour
         screen.BuildRight(page);
 
         data.RoundStarted += screen.Hide;
+        data.RoomSettingsChanged += screen.RefreshNewPage;
+        data.OnPlayerListChanged.AddListener((_, _) => screen.RefreshNewPage());
         Instance = screen;
         return screen;
     }
@@ -94,9 +97,9 @@ public class ResultsScreen : MonoBehaviour
         _notesText.ShrinkToFit(15f).rectTransform.Place(28f, 66f, RightWidth - 56f, notesHeight - 66f - 18f);
 
         var y = top + notesHeight + 28f;
-        NbUI.Button(page, "New page, same friends", NbButtonStyle.Primary, 30f, radius: 14f)
-            .OnClick(NewPage)
-            .Rect.Place(Right, y, RightWidth, 68f);
+        _newPage = NbUI.Button(page, "New page, same friends", NbButtonStyle.Primary, 30f, radius: 14f)
+            .OnClick(NewPage);
+        _newPage.Rect.Place(Right, y, RightWidth, 68f);
 
         y += 68f + 16f;
         var half = (RightWidth - 12f) / 2f;
@@ -108,10 +111,24 @@ public class ResultsScreen : MonoBehaviour
             .Rect.Place(Right + half + 12f, y, half, 52f);
     }
 
+    private void OnEnable()
+        => RefreshNewPage();
+
+    //Only the host starts the next round; the others wait for them.
+    private void RefreshNewPage()
+    {
+        if (_newPage == null)
+            return;
+
+        var canStart = _data.CanStart(_client.PlayerDetails.PlayerId);
+        _newPage.Interactable = canStart;
+        _newPage.Label.text = canStart ? "New page, same friends" : "Waiting for the host…";
+    }
+
     private void NewPage()
     {
-        //Same theme and word count as last chosen in the lobby; the server picks a theme if there is none.
-        _data.RequestedTheme = SettingsManager.RoundTheme;
+        //With the room settings the host chose in the lobby.
+        _data.RequestedTheme = _data.HasRoomSettings ? _data.RoomSettings.Theme : string.Empty;
         _client.SendGameStart();
     }
 

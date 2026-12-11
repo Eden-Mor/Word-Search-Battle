@@ -64,7 +64,12 @@ namespace WordSearchBattleAPI.Managers
 
                     //The generator never picks a code that still has a row, and StaleRoomCleanupService removes
                     //the rows a restart left behind, so a new room never shares its code with an old row.
-                    _gameContext.GameSessions.Add(new GameSession(GameSessionStatus.WaitingForPlayers, info.RoomCode) { IsPublic = info.IsPublic });
+                    _gameContext.GameSessions.Add(new GameSession(GameSessionStatus.WaitingForPlayers, info.RoomCode)
+                    {
+                        IsPublic = info.IsPublic,
+                        //The host changes it in the lobby. DEBUG builds start with short rounds.
+                        WordCount = RoomSettingsRules.InitialWordCount,
+                    });
                     await _gameContext.SaveChangesAsync();
 
                     gameSessions[info.RoomCode] = new(new GameRoomManager(info, RemoveRoomAsync, serviceProvider), cancelTokenSource);

@@ -45,6 +45,22 @@ namespace Assets.Scripts.GameData
         //This round's finds, oldest first. Cleared when a round starts.
         public List<FoundWord> FoundWords { get; } = new();
 
+        //When the round runs out of time (Time.unscaledTime), or -1 when it has no time limit.
+        public float RoundEndsAt { get; private set; } = -1f;
+
+        //The room settings as the server last sent them. Until they arrive (or from a server without room settings)
+        //HasRoomSettings is false, and anyone may start a round.
+        public RoomSettingsItem RoomSettings { get; private set; }
+        public bool HasRoomSettings { get; private set; }
+        public event Action RoomSettingsChanged;
+
+        //The host's player id, or -1 when the server has not said.
+        public int HostPlayerId => HasRoomSettings ? RoomSettings.MasterPlayerId : -1;
+
+        //Whether this player may change the room settings and start rounds.
+        public bool CanStart(int playerId)
+            => !HasRoomSettings || RoomSettings.MasterPlayerId == playerId;
+
         //A new board arrived: the word list, letters and theme are set and FoundWords is empty.
         public event Action RoundStarted;
         public event Action<FoundWord> WordFound;
@@ -126,11 +142,28 @@ namespace Assets.Scripts.GameData
         public void SetIsPublicRoom(bool isPublic)
             => _isPublicRoom = isPublic;
 
-        public void StartRound(List<string> wordList, char[,] letterGrid, string theme)
+        public void SetRoomSettings(RoomSettingsItem settings)
+        {
+            RoomSettings = settings;
+            HasRoomSettings = true;
+            RoomSettingsChanged?.Invoke();
+        }
+
+        //Joining or making another room: the last room's settings and host no longer apply.
+        public void ClearRoomSettings()
+        {
+            RoomSettings = default;
+            HasRoomSettings = false;
+            RoomSettingsChanged?.Invoke();
+        }
+
+        //secondsRemaining: 0 when the round has no time limit.
+        public void StartRound(List<string> wordList, char[,] letterGrid, string theme, int secondsRemaining = 0)
         {
             _wordList = wordList ?? new();
             _letterGrid = letterGrid;
             RoundTheme = theme ?? string.Empty;
+            RoundEndsAt = secondsRemaining > 0 ? Time.unscaledTime + secondsRemaining : -1f;
             FoundWords.Clear();
             RoundStarted?.Invoke();
         }

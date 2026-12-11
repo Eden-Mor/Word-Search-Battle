@@ -12,11 +12,37 @@ namespace WordSearchBattleShared.Models
         public string Data;
     }
 
+    //The Start payload. Servers with room settings ignore it and use those; older ones read it.
     [Serializable]
     public struct GameSettingsItem
     {
         public int WordCount;
         public string Theme;
+    }
+
+    //The room settings (RoomSettings messages). The host sends the first block, the whole set it wants;
+    //the server sends everyone the settings as they now are, who the host is and the allowed ranges.
+    [Serializable]
+    public struct RoomSettingsItem
+    {
+        public int WordCount;
+        //A theme from ThemeOptions (e.g. FantasyCreatures), or empty for a random theme each round.
+        public string Theme;
+        public int MaxPlayers;
+        public bool IsPublic;
+        //0 means no time limit.
+        public int TimeLimitSeconds;
+
+        //From the server only.
+        public int MasterPlayerId;
+        public List<string> ThemeOptions;
+        public int MinWordCount;
+        //Already capped at the words the chosen theme has.
+        public int MaxWordCount;
+        //Never below the seats taken now.
+        public int MinMaxPlayers;
+        public int MaxMaxPlayers;
+        public List<int> TimeLimitOptions;
     }
 
     [Serializable]
@@ -29,6 +55,8 @@ namespace WordSearchBattleShared.Models
         public List<WordItem> FoundWords;
         //The round's theme (e.g. FantasyCreatures). Empty from servers that do not send it.
         public string Theme;
+        //Seconds left in the round; 0 when it has no time limit.
+        public int SecondsRemaining;
     }
 
     [Serializable]
@@ -107,6 +135,8 @@ namespace WordSearchBattleShared.Models
     public struct GameEndingItem
     {
         public int SecondsRemaining;
+        //The round ran out of time, rather than the last word being found.
+        public bool TimeUp;
     }
 
     [Serializable]
@@ -137,6 +167,10 @@ namespace WordSearchBattleShared.Models
         public List<string> PlayerNames;
         public int PlayerCount;
         public int MaxPlayers;
+        //The host's settings: a theme, or empty for a random one each round, and the words a round has.
+        //Empty and 0 from servers without room settings.
+        public string Theme;
+        public int WordCount;
     }
 
     public enum SocketDataType
@@ -153,6 +187,8 @@ namespace WordSearchBattleShared.Models
         Ending = 9,
         //We are leaving on purpose: remove us now instead of keeping our seat.
         Leave = 10,
-        PlayerConnection = 11
+        PlayerConnection = 11,
+        //Both ways: the host asks for room settings; the server sends the settings as they now are.
+        RoomSettings = 12
     }
 }

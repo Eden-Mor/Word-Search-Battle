@@ -279,10 +279,19 @@ public class HomeScreen : MonoBehaviour
         code.characterSpacing = 18f;
         code.rectTransform.Place(0f, 0f, 110f, StickyRowHeight);
 
-        //The board shows a theme here, but a room in its lobby has none yet: show who is in it instead.
+        //The host's theme and word count over who is in the room. Servers without room settings send no word count:
+        //then only the names.
         var names = room.PlayerNames == null ? string.Empty : string.Join(", ", room.PlayerNames);
-        NbUI.Text(row, names, NbFont.Hand, 20f, StickySoft, TextAlignmentOptions.MidlineLeft, "Players")
-            .Ellipsis().rectTransform.Place(124f, 0f, 120f, StickyRowHeight);
+        var hasSettings = room.WordCount > 0;
+        var players = NbUI.Text(row, names, NbFont.Hand, hasSettings ? 16f : 20f, StickySoft, TextAlignmentOptions.MidlineLeft, "Players").Ellipsis();
+        players.rectTransform.Place(124f, hasSettings ? 30f : 0f, 120f, hasSettings ? 28f : StickyRowHeight);
+
+        if (hasSettings)
+        {
+            var theme = string.IsNullOrEmpty(room.Theme) ? "Any theme" : RoundThemes.Display(room.Theme);
+            NbUI.Text(row, $"{theme} · {room.WordCount} words", NbFont.HandBold, 18f, NbUI.OnMarker, TextAlignmentOptions.MidlineLeft, "Settings")
+                .ShrinkToFit(12f).rectTransform.Place(124f, 6f, 124f, 28f);
+        }
 
         NbUI.Text(row, $"{room.PlayerCount} of {room.MaxPlayers}", NbFont.Hand, 20f, StickySoft, TextAlignmentOptions.MidlineLeft, "Count")
             .rectTransform.Place(258f, 0f, 90f, StickyRowHeight);

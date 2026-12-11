@@ -52,6 +52,12 @@ namespace WordSearchBattleAPI.Managers
         private const int GameEndingSeconds = 3;
         private int playerIdCounter = 0;
 
+        //The player who may change the room settings and start rounds: the room's creator, then whoever it is handed to.
+        //Changed under seatLock. -1 until the first seat is made.
+        private int masterPlayerId = -1;
+        //When the round being played runs out of time; null when it has no time limit or no round is on.
+        private DateTime? roundEndsAtUtc;
+
         private IEnumerable<PlayerResultInfo> Players => seats.Values.Select(x => x.Info).OrderBy(x => x.PlayerId);
 
         private IEnumerable<WebSocket> ConnectedSockets => seats.Values.Select(x => x.Socket).OfType<WebSocket>();
@@ -144,6 +150,7 @@ namespace WordSearchBattleAPI.Managers
         private bool RemoveSeat(PlayerSeat seat, Func<bool> stillApplies)
         {
             bool roomIsEmpty;
+            bool masterChanged = false;
 
             lock (seatLock)
             {
@@ -157,8 +164,11 @@ namespace WordSearchBattleAPI.Managers
                 if (roomIsEmpty)
                     roomClosed = true;
                 //Hand the master role to someone else, preferring a connected player.
-                else if (seat.Info.PlayerName == masterPlayerInfo.PlayerName)
-                    masterPlayerInfo.PlayerName = seats.Values.OrderBy(x => !x.IsConnected).ThenBy(x => x.Info.PlayerId).First().Info.PlayerName;
+                else if (seat.Info.PlayerId == masterPlayerId)
+                {
+                    masterPlayerId = seats.Values.OrderBy(x => !x.IsConnected).ThenBy(x => x.Info.PlayerId).First().Info.PlayerId;
+                    masterChanged = true;
+                }
             }
 
             if (roomIsEmpty)
@@ -168,9 +178,19 @@ namespace WordSearchBattleAPI.Managers
                 return true;
             }
 
+            if (masterChanged)
+                ConsoleLog.WriteLine($"Player {masterPlayerId} is now the host of room {masterPlayerInfo.RoomCode}.");
+
             _ = RemovePlayerGameSessionAsync(seat.Info);
-            _ = SendOutPlayerLeftAsync(seat.Info, CancellationToken.None);
+            _ = SendOutPlayerLeftAndSettingsAsync(seat.Info);
             return true;
+        }
+
+        //The settings go out after the player left, so a new host and the smaller seat count reach everyone.
+        private async Task SendOutPlayerLeftAndSettingsAsync(PlayerInfo player)
+        {
+            await SendOutPlayerLeftAsync(player, CancellationToken.None);
+            await SendOutRoomSettingsAsync(CancellationToken.None);
         }
 
         private static void StopGraceTimer(PlayerSeat seat)
@@ -217,6 +237,10 @@ namespace WordSearchBattleAPI.Managers
                             ConsoleLog.WriteLine($"Socket was not added to game session {masterPlayerInfo.RoomCode}.");
                             return;
                         }
+
+                        //The first seat is the room's creator.
+                        if (masterPlayerId == -1)
+                            masterPlayerId = info.PlayerId;
                     }
                 }
 
@@ -259,6 +283,8 @@ namespace WordSearchBattleAPI.Managers
             await SendPlayerJoinedDataAsync(info, token);
             await SendPlayerDetails(seat, socket, token);
             await SendPlayerListAsync(socket, token);
+            //To everyone: the joiner needs the settings, and the others the new lowest player limit.
+            await SendOutRoomSettingsAsync(token);
             await ReadStreamRecursivelyAsync(socket, info, token);
         }
 
@@ -300,6 +326,7 @@ namespace WordSearchBattleAPI.Managers
 
             await SendPlayerDetails(seat, socket, token);
             await SendPlayerListAsync(socket, token);
+            await SendRoomSettingsAsync(socket, token);
             await SendGameStateAsync(socket, token);
             await SendOutPlayerConnectionAsync(seat.Info, token);
             await ReadStreamRecursivelyAsync(socket, seat.Info, token);
@@ -458,7 +485,7 @@ namespace WordSearchBattleAPI.Managers
                     }
 
                     if (result != null)
-                        _ = HandleServerReceivedMessageAsync(result, playerInfo, token);
+                        _ = HandleServerReceivedMessageAsync(result, playerInfo, socket, token);
                 }
             }
             catch (Exception ex)
@@ -489,7 +516,7 @@ namespace WordSearchBattleAPI.Managers
 
 
 
-        private async Task HandleServerReceivedMessageAsync(SessionData? result, PlayerResultInfo playerInfo, CancellationToken token)
+        private async Task HandleServerReceivedMessageAsync(SessionData? result, PlayerResultInfo playerInfo, WebSocket socket, CancellationToken token)
         {
             ConsoleLog.WriteLine($"Request made in room {masterPlayerInfo.RoomCode} by player {playerInfo.PlayerName}, {result}.");
 
@@ -520,6 +547,9 @@ namespace WordSearchBattleAPI.Managers
                 case SocketDataType.ColorChanged:
                     await PickedColorAsync(result.Data, playerInfo, token);
                     break;
+                case SocketDataType.RoomSettings:
+                    await RoomSettingsChangeAsync(result.Data, playerInfo, socket, token);
+                    break;
             }
         }
 
@@ -529,9 +559,9 @@ namespace WordSearchBattleAPI.Managers
         private async Task SendOutGameCompletedAsync(EndDataItem endData, CancellationToken token)
             => await SendDataToUsersAsync(SocketDataType.End, endData, token);
 
-        //Tell players the last word was found and the game ends in a few seconds.
-        private async Task SendOutGameEndingAsync(CancellationToken token)
-            => await SendDataToUsersAsync(SocketDataType.Ending, new GameEndingItem { SecondsRemaining = GameEndingSeconds }, token);
+        //Tell players the last word was found (or time is up) and the game ends in a few seconds.
+        private async Task SendOutGameEndingAsync(CancellationToken token, bool timeUp = false)
+            => await SendDataToUsersAsync(SocketDataType.Ending, new GameEndingItem { SecondsRemaining = GameEndingSeconds, TimeUp = timeUp }, token);
 
         private async Task SendOutWordCompletedAsync(WordItem data, CancellationToken token)
             => await SendDataToUsersAsync(SocketDataType.WordCompleted, data, token);
@@ -581,10 +611,119 @@ namespace WordSearchBattleAPI.Managers
                     PlayerList = Players.Select(x => (PlayerInfo)x).ToList(),
                     FoundWords = wordsFound,
                     Theme = roundTheme,
+                    SecondsRemaining = GetSecondsRemaining(),
                 }, socket, token);
             }
             else if (gameSession.GameSessionStatusCode == GameSessionStatus.Completed && lastEndData != null)
                 await SendDataToUserAsync(SocketDataType.End, lastEndData, socket, token);
+        }
+
+        //Seconds left in the round being played, or 0 when it has no time limit. At least 1 while a limit is running,
+        //since 0 means no limit to the client.
+        private int GetSecondsRemaining()
+        {
+            var endsAt = roundEndsAtUtc;
+            if (endsAt == null)
+                return 0;
+
+            return Math.Max(1, (int)Math.Ceiling((endsAt.Value - DateTime.UtcNow).TotalSeconds));
+        }
+
+        //The room settings as they are now, who the host is and the allowed ranges.
+        private RoomSettingsItem? DescribeRoomSettings()
+        {
+            using var scope = serviceProvider.CreateScope();
+            var gameContext = scope.ServiceProvider.GetRequiredService<GameContext>();
+            var gameSession = gameContext.GameSessions.AsNoTracking().FirstOrDefault(x => x.RoomCode == masterPlayerInfo.RoomCode);
+            if (gameSession == null)
+                return null;
+
+            int masterId, seatCount;
+            lock (seatLock)
+            {
+                masterId = masterPlayerId;
+                seatCount = seats.Count;
+            }
+
+            return RoomSettingsRules.Describe(gameSession, masterId, seatCount, WordSearch.GetThemes());
+        }
+
+        private async Task SendRoomSettingsAsync(WebSocket socket, CancellationToken token)
+        {
+            var settings = DescribeRoomSettings();
+            if (settings != null)
+                await SendDataToUserAsync(SocketDataType.RoomSettings, settings, socket, token);
+        }
+
+        private async Task SendOutRoomSettingsAsync(CancellationToken token)
+        {
+            var settings = DescribeRoomSettings();
+            if (settings != null)
+                await SendDataToUsersAsync(SocketDataType.RoomSettings, settings, token);
+        }
+
+        //The host asks for new room settings. They are made valid, saved and sent to everyone. A request that is
+        //not taken (not the host, a round is on, or unreadable) gets the current settings back, to that player only,
+        //so their screen shows what the settings really are. Never an error: that would disconnect them.
+        private async Task RoomSettingsChangeAsync(string? data, PlayerResultInfo playerInfo, WebSocket socket, CancellationToken token)
+        {
+            RoomSettingsItem? requested = null;
+            try
+            {
+                requested = JsonSerializer.Deserialize<RoomSettingsItem>(data ?? string.Empty);
+            }
+            catch (JsonException ex)
+            {
+                ConsoleLog.WriteLine($"Unreadable room settings from player {playerInfo.PlayerName} in room {masterPlayerInfo.RoomCode}: {ex.Message}");
+            }
+
+            var changed = false;
+            //The same lock a join holds while it counts the seats, so lowering the player limit cannot race a join for the last seat.
+            await joinSemaphor.WaitAsync(token);
+            try
+            {
+                using var scope = serviceProvider.CreateScope();
+                var gameContext = scope.ServiceProvider.GetRequiredService<GameContext>();
+                var gameSession = gameContext.GameSessions.FirstOrDefault(x => x.RoomCode == masterPlayerInfo.RoomCode);
+
+                int masterId, seatCount;
+                lock (seatLock)
+                {
+                    masterId = masterPlayerId;
+                    seatCount = seats.Count;
+                }
+
+                if (requested == null || gameSession == null)
+                    return;
+
+                if (playerInfo.PlayerId != masterId)
+                    ConsoleLog.WriteLine($"Room settings from player {playerInfo.PlayerName}, who is not the host of room {masterPlayerInfo.RoomCode}, were ignored.");
+                else if (gameSession.GameSessionStatusCode == GameSessionStatus.InProgress)
+                    ConsoleLog.WriteLine($"Room settings for room {masterPlayerInfo.RoomCode} were ignored: a round is on.");
+                else
+                {
+                    var settings = RoomSettingsRules.Normalize(requested, gameSession, seatCount, WordSearch.GetThemes());
+                    gameSession.WordCount = settings.WordCount;
+                    gameSession.Theme = settings.Theme;
+                    gameSession.MaxPlayers = settings.MaxPlayers;
+                    gameSession.IsPublic = settings.IsPublic;
+                    gameSession.TimeLimitSeconds = settings.TimeLimitSeconds;
+                    await gameContext.SaveChangesAsync(token);
+                    changed = true;
+
+                    ConsoleLog.WriteLine($"Room {masterPlayerInfo.RoomCode} settings changed by {playerInfo.PlayerName}: {settings}.");
+                }
+            }
+            finally
+            {
+                joinSemaphor.Release();
+
+                //Sent once the lock is free. On a refusal (including one that returned early above) only the sender hears back.
+                if (changed)
+                    await SendOutRoomSettingsAsync(token);
+                else
+                    await SendRoomSettingsAsync(socket, token);
+            }
         }
 
         private async Task SendOutColorChangedAsync(ColorPickerItem data, CancellationToken token)
@@ -693,8 +832,40 @@ namespace WordSearchBattleAPI.Managers
 
         public async Task WaitAndCallbackAsync(int milliseconds, Func<CancellationToken, Task> asyncMethod, CancellationToken token)
         {
-            await Task.Delay(milliseconds, token);
+            try
+            {
+                await Task.Delay(milliseconds, token);
+            }
+            catch (OperationCanceledException)
+            {
+                //A new round started, or the room was removed.
+                return;
+            }
+
             await asyncMethod(token);
+        }
+
+        //The round's time limit ran out: it ends the way it does when the last word is found, with the same countdown.
+        //Words not found stay unfound; the winners are still whoever found the most.
+        private async Task TimeUpAsync(CancellationToken token)
+        {
+            await wordCompleteSemaphor.WaitAsync(token);
+            try
+            {
+                //The last word was found first, and the round is already ending.
+                if (gameEnding)
+                    return;
+
+                gameEnding = true;
+            }
+            finally
+            {
+                wordCompleteSemaphor.Release();
+            }
+
+            ConsoleLog.WriteLine($"Time is up in room {masterPlayerInfo.RoomCode}.");
+            await SendOutGameEndingAsync(token, timeUp: true);
+            await WaitAndCallbackAsync(GameEndingSeconds * 1000, GameFinishedAsync, token);
         }
 
         private async Task GameFinishedAsync(CancellationToken token)
@@ -709,6 +880,7 @@ namespace WordSearchBattleAPI.Managers
                 return;
 
             gameSession.GameSessionStatusCode = GameSessionStatus.Completed;
+            roundEndsAtUtc = null;
             await gameContext.SaveChangesAsync(token);
 
             //Incase they continue to replay in the room, just delete the word data.
@@ -740,8 +912,11 @@ namespace WordSearchBattleAPI.Managers
 
         private async Task StartRequestedAsync(string? data, PlayerResultInfo playerInfo, CancellationToken token)
         {
-            //Only the room master can (re)start. Checked first so another player's request cannot cancel the ending countdown.
-            if (masterPlayerInfo.PlayerName != playerInfo.PlayerName)
+            //Only the host can (re)start. Checked first so another player's request cannot cancel the ending countdown.
+            int masterId;
+            lock (seatLock)
+                masterId = masterPlayerId;
+            if (playerInfo.PlayerId != masterId)
                 return;
 
             //if the game was about to be finished, cancel sending out the finished request.
@@ -759,13 +934,10 @@ namespace WordSearchBattleAPI.Managers
             //Delete word data if game is a rerun
             await gameContext.DeleteWordDataAsync(gameSession, token);
 
-            var gameSettings = JsonSerializer.Deserialize<GameSettingsItem>(data ?? string.Empty);
-            if (gameSettings == null)
-                return;
+            //The Start message's own settings (sent by older clients) are ignored: a round uses the room settings.
+            ConsoleLog.WriteLine($"Game started {masterPlayerInfo.RoomCode} by player {playerInfo.PlayerName}.");
 
-            ConsoleLog.WriteLine($"Game started {masterPlayerInfo.RoomCode} by player {playerInfo.PlayerName} with settings {gameSettings}.");
-
-            await StartGameAsync(gameSettings, token);
+            await StartGameAsync(token);
         }
 
 
@@ -810,7 +982,7 @@ namespace WordSearchBattleAPI.Managers
         }
 
 
-        public async Task StartGameAsync(GameSettingsItem gameSettings, CancellationToken token)
+        public async Task StartGameAsync(CancellationToken token)
         {
             try
             {
@@ -828,20 +1000,13 @@ namespace WordSearchBattleAPI.Managers
 
                 AssignRandomPlayerColors();
 
-                var themes = WordSearch.GetThemes();
-                if (!themes.Any(x => x.Equals(gameSettings.Theme, StringComparison.InvariantCultureIgnoreCase)))
-                    gameSettings.Theme = themes[Random.Shared.Next(themes.Count)];
-
-                if (gameSettings.WordCount <= 0)
-                    gameSettings.WordCount = 10;
-
-#if DEBUG
-                gameSettings.WordCount = 2;
-#endif
+                //A random theme is picked again each round.
+                var (theme, wordCount) = RoomSettingsRules.ForRound(gameSession, WordSearch.GetThemes());
+                var timeLimitSeconds = Math.Max(0, gameSession.TimeLimitSeconds);
 
                 WordSearch wordSearch = new();
-                wordSearch.HandleSetupWords(gameSettings.Theme, gameSettings.WordCount);
-                roundTheme = gameSettings.Theme;
+                wordSearch.HandleSetupWords(theme, wordCount);
+                roundTheme = theme;
                 wordSearch.HandleSetupGrid();
 
                 gameSession.WordList = [.. wordSearch.Words];
@@ -854,16 +1019,22 @@ namespace WordSearchBattleAPI.Managers
                     WordList = gameSession.WordList,
                     LetterGrid = gameSession.LetterGrid,
                     PlayerList = Players.Select(x => (PlayerInfo)x).ToList(),
-                    Theme = gameSettings.Theme,
+                    Theme = theme,
+                    SecondsRemaining = timeLimitSeconds,
                 };
 
                 gameSession.GameSessionStatusCode = GameSessionStatus.InProgress;
 
                 await gameContext.SaveChangesAsync(token);
 
+                //The restart already cancelled the last round's timer with its token.
+                roundEndsAtUtc = timeLimitSeconds > 0 ? DateTime.UtcNow.AddSeconds(timeLimitSeconds) : null;
+                if (timeLimitSeconds > 0)
+                    _ = WaitAndCallbackAsync(timeLimitSeconds * 1000, TimeUpAsync, gameFinishedCancellationTokenSource.Token);
+
                 await SendDataToUsersAsync(SocketDataType.Start, gameData, token);
 
-                ConsoleLog.WriteLine($"Game session {masterPlayerInfo.RoomCode} started for all players.");
+                ConsoleLog.WriteLine($"Game session {masterPlayerInfo.RoomCode} started for all players: {theme}, {wordCount} words{(timeLimitSeconds > 0 ? $", {timeLimitSeconds}s" : string.Empty)}.");
             }
             catch (Exception ex)
             {
