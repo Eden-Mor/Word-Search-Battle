@@ -95,6 +95,8 @@ namespace WordSearchBattleShared.Models
         public string RoomCode;
         //True while the player lost their connection and may still rejoin.
         public bool Disconnected;
+        //The player said they are ready for the next round. Never set for the host; false from older servers.
+        public bool IsReady;
     }
 
     //Our own details, sent on join and rejoin. The token lets us take our seat back after the connection drops.
@@ -114,6 +116,14 @@ namespace WordSearchBattleShared.Models
     {
         public int PlayerId;
         public bool Disconnected;
+    }
+
+    //PlayerReady messages: we say whether we are ready (PlayerId is not read); the server says a player's ready state.
+    [Serializable]
+    public struct PlayerReadyItem
+    {
+        public int PlayerId;
+        public bool IsReady;
     }
 
     [Serializable]
@@ -189,6 +199,10 @@ namespace WordSearchBattleShared.Models
         Leave = 10,
         PlayerConnection = 11,
         //Both ways: the host asks for room settings; the server sends the settings as they now are.
-        RoomSettings = 12
+        RoomSettings = 12,
+        //Both ways: we say whether we are ready; the server says a player's ready state.
+        PlayerReady = 13,
+        //Both ways, no data: the host takes the room from the results back to the lobby; the server sends everyone there.
+        BackToLobby = 14
     }
 }

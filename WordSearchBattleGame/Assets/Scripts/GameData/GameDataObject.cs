@@ -1,6 +1,7 @@
 ﻿using System;
 using System.Collections.Generic;
 using System.Drawing;
+using System.Linq;
 using UnityEngine;
 using UnityEngine.Events;
 using WordSearchBattleShared.Models;
@@ -119,6 +120,37 @@ namespace Assets.Scripts.GameData
                 player.ColorEnum = color;
                 return player;
             });
+
+        //A player said whether they are ready for the next round.
+        public void SetPlayerReady(int playerId, bool isReady)
+            => UpdatePlayer(playerId, player =>
+            {
+                player.IsReady = isReady;
+                return player;
+            });
+
+        public bool IsPlayerReady(int playerId)
+            => _playerList.Exists(x => x.PlayerId == playerId && x.IsReady);
+
+        //The players other than the host, and how many of them are ready. A player who is away does not count as ready.
+        //None while the server has not said who the host is (servers without room settings have no ready state either).
+        public (int ready, int others) ReadyCount()
+        {
+            if (!HasRoomSettings)
+                return (0, 0);
+
+            var hostId = HostPlayerId;
+            var others = _playerList.Where(x => x.PlayerId != hostId).ToList();
+            return (others.Count(x => x.IsReady && !x.Disconnected), others.Count);
+        }
+
+        //The host's name, or null when the server has not said who the host is.
+        public string HostName()
+        {
+            var hostId = HostPlayerId;
+            var index = _playerList.FindIndex(x => x.PlayerId == hostId);
+            return index < 0 ? null : _playerList[index].PlayerName;
+        }
 
         private void UpdatePlayer(int playerId, Func<PlayerInfo, PlayerInfo> change)
         {
