@@ -128,7 +128,8 @@ public class GameBoardLogic
 
     private void CheckWordResult(WordItem value)
     {
-        if (!_gameDataObject._wordList.Contains(value.Word))
+        //The board is locked until the start countdown ends; the server would ignore the word anyway.
+        if (_gameDataObject.IsCountingIn || !_gameDataObject._wordList.Contains(value.Word))
             return;
 
         value.PlayerId = _gameClient.PlayerDetails.PlayerId;
@@ -160,7 +161,8 @@ public class GameBoardLogic
         _gameDataObject.StartRound(gameStartInfo.WordList,
                                    GridArrayHelper.ConvertToCharArray(gameStartInfo.LetterGrid, '|'),
                                    theme,
-                                   gameStartInfo.SecondsRemaining);
+                                   gameStartInfo.SecondsRemaining,
+                                   gameStartInfo.StartsInMilliseconds);
 
         _gameView.StartGame();
         SetupGame();
