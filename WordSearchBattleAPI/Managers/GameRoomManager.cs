@@ -49,7 +49,11 @@ namespace WordSearchBattleAPI.Managers
         private SemaphoreSlim joinSemaphor = new(1, 1);
         private CancellationTokenSource gameFinishedCancellationTokenSource = new();
         private bool gameEnding = false;
-        private const int GameEndingSeconds = 3;
+        //How long a round takes to end, which the players see counted down. After the last word it is long enough to see
+        //the word land and who found it before the 3-2-1 (clients count down the last 3 seconds over the board).
+        //When time is up there is no last word to see, and words found meanwhile still count, so it stays short.
+        private const int LastWordEndingSeconds = 5;
+        private const int TimeUpEndingSeconds = 3;
         private int playerIdCounter = 0;
 
         //The player who may change the room settings and start rounds: the room's creator, then whoever it is handed to.
@@ -564,7 +568,10 @@ namespace WordSearchBattleAPI.Managers
 
         //Tell players the last word was found (or time is up) and the game ends in a few seconds.
         private async Task SendOutGameEndingAsync(CancellationToken token, bool timeUp = false)
-            => await SendDataToUsersAsync(SocketDataType.Ending, new GameEndingItem { SecondsRemaining = GameEndingSeconds, TimeUp = timeUp }, token);
+            => await SendDataToUsersAsync(SocketDataType.Ending, new GameEndingItem { SecondsRemaining = EndingSeconds(timeUp), TimeUp = timeUp }, token);
+
+        private static int EndingSeconds(bool timeUp)
+            => timeUp ? TimeUpEndingSeconds : LastWordEndingSeconds;
 
         private async Task SendOutWordCompletedAsync(WordItem data, CancellationToken token)
             => await SendDataToUsersAsync(SocketDataType.WordCompleted, data, token);
@@ -841,13 +848,13 @@ namespace WordSearchBattleAPI.Managers
                                             .Distinct()
                                             .Count();
 
-                //Count down three seconds to allow players to select any dupes if any.
+                //Count down a few seconds, so players see the last word and can select any dupes if any.
                 //Only once: a dupe found during the countdown must not restart it.
                 if (!gameEnding && gameSession.WordList?.Count == distinctWordCount)
                 {
                     gameEnding = true;
                     await SendOutGameEndingAsync(token);
-                    _ = WaitAndCallbackAsync(GameEndingSeconds * 1000, GameFinishedAsync, gameFinishedCancellationTokenSource.Token);
+                    _ = WaitAndCallbackAsync(EndingSeconds(timeUp: false) * 1000, GameFinishedAsync, gameFinishedCancellationTokenSource.Token);
                 }
             }
             finally
@@ -891,7 +898,7 @@ namespace WordSearchBattleAPI.Managers
 
             ConsoleLog.WriteLine($"Time is up in room {masterPlayerInfo.RoomCode}.");
             await SendOutGameEndingAsync(token, timeUp: true);
-            await WaitAndCallbackAsync(GameEndingSeconds * 1000, GameFinishedAsync, token);
+            await WaitAndCallbackAsync(EndingSeconds(timeUp: true) * 1000, GameFinishedAsync, token);
         }
 
         private async Task GameFinishedAsync(CancellationToken token)
