@@ -30,6 +30,8 @@ namespace WordSearchBattleAPI.Models
         public string Theme { get; set; } = string.Empty;
         //0 means no time limit.
         public int TimeLimitSeconds { get; set; }
+        //A round that ends in a tie goes to a tie breaker (see TieBreakerRules) instead of straight to the results.
+        public bool TieBreaker { get; set; }
     }
 
     //One row per player in a live room. Removed when the player leaves or the room is removed.

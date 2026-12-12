@@ -32,6 +32,8 @@ namespace WordSearchBattleShared.Models
         public bool IsPublic;
         //0 means no time limit.
         public int TimeLimitSeconds;
+        //A round that ends in a tie goes to a tie breaker. False from servers without it.
+        public bool TieBreaker;
 
         //From the server only.
         public int MasterPlayerId;
@@ -146,6 +148,25 @@ namespace WordSearchBattleShared.Models
         public List<int> WinnerIds;
         public List<string> WinnerNames;
         public bool IsTie;
+        //The round went to a tie breaker: its hidden word, and the tied player who found it first (-1 when nobody
+        //did, or when the other tied players left). False from servers without it.
+        public bool TieBreaker;
+        public string TieBreakerWord;
+        public int TieBreakerWinnerId;
+    }
+
+    //A tie breaker started (TieBreaker messages): one more word is hidden on the board, not on the list, and the first
+    //of these players to find it wins. Sent again when we rejoin while it is on.
+    [Serializable]
+    public struct TieBreakerItem
+    {
+        //The new board: the same size, the listed words where they were, the other letters drawn again.
+        public string LetterGrid;
+        public List<int> PlayerIds;
+        public List<string> PlayerNames;
+        //Letters in the hidden word.
+        public int WordLength;
+        public int SecondsRemaining;
     }
 
     [Serializable]
@@ -189,6 +210,8 @@ namespace WordSearchBattleShared.Models
         Leave = 10,
         PlayerConnection = 11,
         //Both ways: the host asks for room settings; the server sends the settings as they now are.
-        RoomSettings = 12
+        RoomSettings = 12,
+        //From the server: a tie breaker started.
+        TieBreaker = 13
     }
 }

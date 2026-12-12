@@ -66,6 +66,7 @@ namespace WordSearchBattleAPI.Managers
                 MaxPlayers = Math.Clamp(requested.MaxPlayers, MinMaxPlayersFor(seatCount), MaxMaxPlayers),
                 IsPublic = requested.IsPublic,
                 TimeLimitSeconds = timeLimit,
+                TieBreaker = requested.TieBreaker,
             };
         }
 
@@ -81,6 +82,7 @@ namespace WordSearchBattleAPI.Managers
                 MaxPlayers = session.MaxPlayers,
                 IsPublic = session.IsPublic,
                 TimeLimitSeconds = session.TimeLimitSeconds,
+                TieBreaker = session.TieBreaker,
                 MasterPlayerId = masterPlayerId,
                 ThemeOptions = [.. themes],
                 MinWordCount = MinWordCount,

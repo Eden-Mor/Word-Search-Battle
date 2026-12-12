@@ -46,6 +46,7 @@ namespace WordSearchBattleShared.API
         public Action<GameEndingItem> OnGameEnding;
         public Action<EndData> OnGameComplete;
         public Action<RoomSettingsItem> OnRoomSettings;
+        public Action<TieBreakerItem> OnTieBreaker;
         public PlayerInfo PlayerDetails = new();
 
         [SerializeField]
@@ -480,6 +481,7 @@ namespace WordSearchBattleShared.API
                 MaxPlayers = settings.MaxPlayers,
                 IsPublic = settings.IsPublic,
                 TimeLimitSeconds = settings.TimeLimitSeconds,
+                TieBreaker = settings.TieBreaker,
             };
 
             SessionData sessionData = new()
@@ -549,6 +551,10 @@ namespace WordSearchBattleShared.API
 
                 case SocketDataType.RoomSettings:
                     OnRoomSettings?.Invoke(JsonUtility.FromJson<RoomSettingsItem>(message.Data));
+                    break;
+
+                case SocketDataType.TieBreaker:
+                    OnTieBreaker?.Invoke(JsonUtility.FromJson<TieBreakerItem>(message.Data));
                     break;
             }
         }

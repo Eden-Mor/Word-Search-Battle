@@ -63,6 +63,16 @@ namespace Assets.Scripts.GameData
 
         //A new board arrived: the word list, letters and theme are set and FoundWords is empty.
         public event Action RoundStarted;
+
+        //The round ended in a tie and went to a tie breaker: TieBreaker says who is in it and how long the hidden word
+        //is, and the board has new letters. Cleared when a round starts.
+        public bool InTieBreaker { get; private set; }
+        public TieBreakerItem TieBreaker { get; private set; }
+        public event Action TieBreakerStarted;
+
+        //Whether this player may find the tie breaker's word.
+        public bool IsInTieBreaker(int playerId)
+            => InTieBreaker && TieBreaker.PlayerIds != null && TieBreaker.PlayerIds.Contains(playerId);
         public event Action<FoundWord> WordFound;
 
         public void ServerListChanged(bool resultOk, List<PublicGameInfo> serverRes)
@@ -165,7 +175,19 @@ namespace Assets.Scripts.GameData
             RoundTheme = theme ?? string.Empty;
             RoundEndsAt = secondsRemaining > 0 ? Time.unscaledTime + secondsRemaining : -1f;
             FoundWords.Clear();
+            InTieBreaker = false;
+            TieBreaker = default;
             RoundStarted?.Invoke();
+        }
+
+        //letterGrid: the tie breaker's board, the same size as the round's.
+        public void StartTieBreaker(TieBreakerItem tieBreaker, char[,] letterGrid)
+        {
+            _letterGrid = letterGrid;
+            TieBreaker = tieBreaker;
+            InTieBreaker = true;
+            RoundEndsAt = tieBreaker.SecondsRemaining > 0 ? Time.unscaledTime + tieBreaker.SecondsRemaining : -1f;
+            TieBreakerStarted?.Invoke();
         }
 
         public void AddFoundWord(FoundWord found)

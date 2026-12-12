@@ -46,6 +46,10 @@ namespace WordSearchBattleAPI.Algorithm
         public static int CountDistinctWords(string theme)
             => distinctWordCounts.GetOrAdd(theme, name => SeperateWords(SanitiseWords(LoadListWords(name))).Distinct().Count());
 
+        //Every different word a theme has, capitalised as a round's words are. Empty for an unknown theme.
+        public static List<string> GetThemeWords(string theme)
+            => [.. Helper.CapitaliseWordsAll(SeperateWords(SanitiseWords(LoadListWords(theme)))).Distinct()];
+
         private static List<string> ReadThemeList()
         {
             using var xmlStream = new FileStream(WORD_LIST_LOCATION, FileMode.Open, FileAccess.Read, FileShare.Read);

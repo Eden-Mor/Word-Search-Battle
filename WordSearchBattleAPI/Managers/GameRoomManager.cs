@@ -56,7 +56,24 @@ namespace WordSearchBattleAPI.Managers
         //Changed under seatLock. -1 until the first seat is made.
         private int masterPlayerId = -1;
         //When the round being played runs out of time; null when it has no time limit or no round is on.
+        //During a tie breaker, when the tie breaker runs out.
         private DateTime? roundEndsAtUtc;
+
+        //This round's tie breaker (issue #37), or null when it has had none. Kept until the next round starts, so a
+        //round has one at most. Started, decided and read for finds under wordCompleteSemaphor.
+        private TieBreakerState? tieBreaker;
+
+        private class TieBreakerState(List<int> playerIds, string target, TieBreakerItem item)
+        {
+            //The tied players: the only ones who may find the word.
+            public List<int> PlayerIds { get; } = playerIds;
+            public string Target { get; } = target;
+            //What the players were sent, for those who rejoin.
+            public TieBreakerItem Item { get; } = item;
+            //Found, out of time, or down to one tied player: the results follow, and no more finds count.
+            public bool Decided { get; set; }
+            public int WinnerId { get; set; } = -1;
+        }
 
         private IEnumerable<PlayerResultInfo> Players => seats.Values.Select(x => x.Info).OrderBy(x => x.PlayerId);
 
@@ -183,6 +200,7 @@ namespace WordSearchBattleAPI.Managers
 
             _ = RemovePlayerGameSessionAsync(seat.Info);
             _ = SendOutPlayerLeftAndSettingsAsync(seat.Info);
+            _ = TieBreakerPlayerLeftAsync(seat.Info.PlayerId);
             return true;
         }
 
@@ -613,9 +631,31 @@ namespace WordSearchBattleAPI.Managers
                     Theme = roundTheme,
                     SecondsRemaining = GetSecondsRemaining(),
                 }, socket, token);
+
+                //The board above already has the tie breaker's words; this says who is in it and how long is left.
+                var tieBreakerItem = DescribeTieBreaker();
+                if (tieBreakerItem != null)
+                    await SendDataToUserAsync(SocketDataType.TieBreaker, tieBreakerItem, socket, token);
             }
             else if (gameSession.GameSessionStatusCode == GameSessionStatus.Completed && lastEndData != null)
                 await SendDataToUserAsync(SocketDataType.End, lastEndData, socket, token);
+        }
+
+        //The tie breaker being played, with the seconds left in it, or null when none is on.
+        private TieBreakerItem? DescribeTieBreaker()
+        {
+            var state = tieBreaker;
+            if (state == null || state.Decided)
+                return null;
+
+            return new TieBreakerItem
+            {
+                LetterGrid = state.Item.LetterGrid,
+                PlayerIds = [.. state.Item.PlayerIds],
+                PlayerNames = [.. state.Item.PlayerNames],
+                WordLength = state.Item.WordLength,
+                SecondsRemaining = GetSecondsRemaining(),
+            };
         }
 
         //Seconds left in the round being played, or 0 when it has no time limit. At least 1 while a limit is running,
@@ -708,6 +748,7 @@ namespace WordSearchBattleAPI.Managers
                     gameSession.MaxPlayers = settings.MaxPlayers;
                     gameSession.IsPublic = settings.IsPublic;
                     gameSession.TimeLimitSeconds = settings.TimeLimitSeconds;
+                    gameSession.TieBreaker = settings.TieBreaker;
                     await gameContext.SaveChangesAsync(token);
                     changed = true;
 
@@ -767,6 +808,13 @@ namespace WordSearchBattleAPI.Managers
                 var wordItem = JsonSerializer.Deserialize<WordItem>(data ?? string.Empty);
                 if (wordItem == null)
                     return;
+
+                //During a tie breaker only its word counts, and only for the tied players.
+                if (tieBreaker != null)
+                {
+                    await TieBreakerWordFoundAsync(wordItem, playerInfo, token);
+                    return;
+                }
 
                 using var scope = serviceProvider.CreateScope();
                 var gameContext = scope.ServiceProvider.GetRequiredService<GameContext>();
@@ -870,6 +918,10 @@ namespace WordSearchBattleAPI.Managers
 
         private async Task GameFinishedAsync(CancellationToken token)
         {
+            //A tie, with the tie breaker on: the tied players play it first, and the results come once it is decided.
+            if (await TryStartTieBreakerAsync(token))
+                return;
+
             ConsoleLog.WriteLine($"Game completed. Room: '{masterPlayerInfo.RoomCode}'.");
 
             using var scope = serviceProvider.CreateScope();
@@ -894,20 +946,174 @@ namespace WordSearchBattleAPI.Managers
             await SendOutGameCompletedAsync(endData, token);
         }
 
-        //The winners are the players who found the most words. More than one winner is a tie.
+        //The winners are the players who found the most words. More than one winner is a tie. The tie breaker's word
+        //counts as a word found, so its finder is the one winner; when nobody found it, the tie stands.
         private EndDataItem GetGameResults()
         {
             var results = Players.ToList();
             var mostWords = results.Count > 0 ? results.Max(x => x.WordsCorrect) : 0;
             var winners = results.Where(x => x.WordsCorrect == mostWords).ToList();
+            var state = tieBreaker;
 
             return new EndDataItem(results)
             {
                 WinnerIds = winners.Select(x => x.PlayerId).ToList(),
                 WinnerNames = winners.Select(x => x.PlayerName).ToList(),
                 IsTie = winners.Count > 1,
+                TieBreaker = state != null,
+                TieBreakerWord = state?.Target ?? string.Empty,
+                TieBreakerWinnerId = state?.WinnerId ?? -1,
             };
         }
+
+        #region Tie breaker
+
+        //Starts the tie breaker in place of the results, when the host turned it on, the round is a tie and a new word
+        //fits on the board. Returns whether it started. A round has one at most: the results follow it either way.
+        private async Task<bool> TryStartTieBreakerAsync(CancellationToken token)
+        {
+            TieBreakerItem item;
+            string target;
+
+            await wordCompleteSemaphor.WaitAsync(token);
+            try
+            {
+                if (tieBreaker != null)
+                    return false;
+
+                using var scope = serviceProvider.CreateScope();
+                var gameContext = scope.ServiceProvider.GetRequiredService<GameContext>();
+                var gameSession = gameContext.GameSessions.FirstOrDefault(x => x.RoomCode == masterPlayerInfo.RoomCode);
+                if (gameSession == null || !gameSession.TieBreaker || gameSession.GameSessionStatusCode != GameSessionStatus.InProgress ||
+                    string.IsNullOrEmpty(gameSession.LetterGrid) || gameSession.WordList == null || string.IsNullOrEmpty(roundTheme))
+                    return false;
+
+                var tied = TieBreakerRules.FindTiedPlayers(Players);
+                if (tied.Count < 2)
+                    return false;
+
+                var board = TieBreakerRules.Build(TieBreakerRules.ParseGrid(gameSession.LetterGrid), gameSession.WordList,
+                                                  DataHandler.GetThemeWords(roundTheme), Random.Shared);
+                if (board == null)
+                {
+                    ConsoleLog.WriteLine($"No tie breaker in room {masterPlayerInfo.RoomCode}: no new {roundTheme} word fits on the board.");
+                    return false;
+                }
+
+                //Saved, so a player who rejoins gets the new board.
+                gameSession.LetterGrid = ConvertCharArrayToStringGrid(board.Grid);
+                await gameContext.SaveChangesAsync(token);
+
+                var names = tied.Select(id => seats.TryGetValue(id, out var seat) ? seat.Info.PlayerName : string.Empty).ToList();
+                item = new TieBreakerItem
+                {
+                    LetterGrid = gameSession.LetterGrid,
+                    PlayerIds = tied,
+                    PlayerNames = names,
+                    WordLength = board.Target.Length,
+                    SecondsRemaining = TieBreakerRules.Seconds,
+                };
+
+                target = board.Target;
+                tieBreaker = new TieBreakerState(tied, target, item);
+                roundEndsAtUtc = DateTime.UtcNow.AddSeconds(TieBreakerRules.Seconds);
+            }
+            finally
+            {
+                wordCompleteSemaphor.Release();
+            }
+
+            ConsoleLog.WriteLine($"Tie breaker in room {masterPlayerInfo.RoomCode} between {string.Join(", ", item.PlayerNames)}: find {target}.");
+
+            //The token is the round's, so a new round stops this timer.
+            _ = WaitAndCallbackAsync(TieBreakerRules.Seconds * 1000, TieBreakerTimeUpAsync, token);
+            await SendDataToUsersAsync(SocketDataType.TieBreaker, item, token);
+            return true;
+        }
+
+        //Called under wordCompleteSemaphor. Anything but the tie breaker's word from a tied player is ignored, the other
+        //new word included. The first to find it wins, and the results follow the same countdown as a round's.
+        private async Task TieBreakerWordFoundAsync(WordItem wordItem, PlayerResultInfo playerInfo, CancellationToken token)
+        {
+            var state = tieBreaker;
+            if (state == null || state.Decided || !state.PlayerIds.Contains(playerInfo.PlayerId) ||
+                !string.Equals(wordItem.Word, state.Target, StringComparison.Ordinal))
+                return;
+
+            state.Decided = true;
+            state.WinnerId = playerInfo.PlayerId;
+            playerInfo.WordsCorrect++;
+            wordItem.PlayerId = playerInfo.PlayerId;
+            wordItem.Color = playerInfo.ColorEnum;
+
+            lock (foundWordsLock)
+                foundWords.Add(wordItem);
+
+            ConsoleLog.WriteLine($"Tie breaker in room {masterPlayerInfo.RoomCode} won by {playerInfo.PlayerName}.");
+
+            await SendOutWordCompletedAsync(wordItem, token);
+            await SendOutGameEndingAsync(token);
+            _ = WaitAndCallbackAsync(GameEndingSeconds * 1000, GameFinishedAsync, gameFinishedCancellationTokenSource.Token);
+        }
+
+        //Nobody found the word in time: the tie stands.
+        private async Task TieBreakerTimeUpAsync(CancellationToken token)
+        {
+            await wordCompleteSemaphor.WaitAsync(token);
+            try
+            {
+                if (tieBreaker == null || tieBreaker.Decided)
+                    return;
+
+                tieBreaker.Decided = true;
+            }
+            finally
+            {
+                wordCompleteSemaphor.Release();
+            }
+
+            ConsoleLog.WriteLine($"Time is up for the tie breaker in room {masterPlayerInfo.RoomCode}.");
+            await SendOutGameEndingAsync(token, timeUp: true);
+            await WaitAndCallbackAsync(GameEndingSeconds * 1000, GameFinishedAsync, token);
+        }
+
+        //A tied player left for good. When one tied player is left they win, as they now have the most words; when none
+        //is, the results are those of the players still here.
+        private async Task TieBreakerPlayerLeftAsync(int playerId)
+        {
+            var token = gameFinishedCancellationTokenSource.Token;
+            try
+            {
+                await wordCompleteSemaphor.WaitAsync(token);
+                try
+                {
+                    var state = tieBreaker;
+                    if (state == null || state.Decided || !state.PlayerIds.Contains(playerId))
+                        return;
+
+                    var stillHere = state.PlayerIds.Where(seats.ContainsKey).ToList();
+                    if (stillHere.Count > 1)
+                        return;
+
+                    state.Decided = true;
+                    state.WinnerId = stillHere.Count == 1 ? stillHere[0] : -1;
+                }
+                finally
+                {
+                    wordCompleteSemaphor.Release();
+                }
+
+                ConsoleLog.WriteLine($"The tie breaker in room {masterPlayerInfo.RoomCode} is over: the other tied players left.");
+                await SendOutGameEndingAsync(token);
+                await WaitAndCallbackAsync(GameEndingSeconds * 1000, GameFinishedAsync, token);
+            }
+            catch (OperationCanceledException)
+            {
+                //A new round started, or the room was removed.
+            }
+        }
+
+        #endregion
 
 
         private async Task StartRequestedAsync(string? data, PlayerResultInfo playerInfo, CancellationToken token)
@@ -988,6 +1194,7 @@ namespace WordSearchBattleAPI.Managers
             {
                 ClearPlayerWordCounts();
                 lastEndData = null;
+                tieBreaker = null;
                 lock (foundWordsLock)
                     foundWords.Clear();
 

@@ -160,9 +160,13 @@ public class ResultsScreen : MonoBehaviour
         }
         var found = _data.FoundWords;
         var total = _data._wordList?.Count ?? 0;
+        //The tie breaker's word is not one of the round's.
+        var listed = result.TieBreaker ? found.Count(w => _data._wordList != null && _data._wordList.Contains(w.Word)) : found.Count;
 
         var theme = string.IsNullOrEmpty(_data.RoundTheme) ? "This round" : RoundThemes.Display(_data.RoundTheme);
-        _subtitle.text = found.Count >= total && total > 0 ? $"{theme} · every word found" : $"{theme} · {found.Count} of {total} words found";
+        _subtitle.text = listed >= total && total > 0 ? $"{theme} · every word found" : $"{theme} · {listed} of {total} words found";
+        if (result.TieBreaker)
+            _subtitle.text += " · tie breaker";
 
         var selfWon = winnerIds.Contains(_client.PlayerDetails.PlayerId);
         if (isTie)
@@ -183,6 +187,8 @@ public class ResultsScreen : MonoBehaviour
 
         BuildRows(players, found);
         _notesText.text = Notes(players, found);
+        if (result.TieBreaker)
+            _notesText.text = TieBreakerNote(result, players, found) + "\n" + _notesText.text;
 
         BattleScreen.Instance?.gameObject.SetActive(false);
         gameObject.SetActive(true);
@@ -261,6 +267,19 @@ public class ResultsScreen : MonoBehaviour
         }
 
         return string.Join("\n", lines);
+    }
+
+    //Who broke the tie, and with which word: found first, the last tied player left, or nobody in time.
+    private static string TieBreakerNote(EndData result, List<PlayerResultInfo> players, List<FoundWord> found)
+    {
+        var word = string.IsNullOrEmpty(result.TieBreakerWord) ? "the hidden word" : result.TieBreakerWord;
+        var winner = players.FirstOrDefault(x => x.PlayerId == result.TieBreakerWinnerId);
+        if (result.TieBreakerWinnerId < 0 || string.IsNullOrEmpty(winner.PlayerName))
+            return $"Tie breaker: nobody found {word}.";
+
+        return found.Exists(w => w.Word == result.TieBreakerWord)
+            ? $"Tie breaker: {winner.PlayerName} found {word} first."
+            : $"Tie breaker: {winner.PlayerName} was the last one in it. The word was {word}.";
     }
 
     private static string JoinNames(List<string> names)

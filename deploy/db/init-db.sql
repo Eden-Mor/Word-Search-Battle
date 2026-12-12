@@ -23,7 +23,8 @@ CREATE TABLE IF NOT EXISTS "gameData"."GameSessions" (
     "MaxPlayers"            integer NOT NULL DEFAULT 6,
     "WordCount"             integer NOT NULL DEFAULT 10,
     "Theme"                 text    NOT NULL DEFAULT '',
-    "TimeLimitSeconds"      integer NOT NULL DEFAULT 0
+    "TimeLimitSeconds"      integer NOT NULL DEFAULT 0,
+    "TieBreaker"            boolean NOT NULL DEFAULT false
 );
 
 -- One row per player in a live room (PlayerId is the id within the room, not

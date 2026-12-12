@@ -37,6 +37,8 @@ namespace WordSearchBattleAPI.Models
         public bool IsPublic { get; set; }
         //0 means no time limit.
         public int TimeLimitSeconds { get; set; }
+        //A round that ends in a tie goes to a tie breaker. Older clients do not send it, which turns it off.
+        public bool TieBreaker { get; set; }
 
         //Server to client only; ignored when a client sends them.
         public int MasterPlayerId { get; set; } = -1;
@@ -50,7 +52,7 @@ namespace WordSearchBattleAPI.Models
         public List<int> TimeLimitOptions { get; set; } = [];
 
         public override string ToString()
-            => $"Words: {WordCount}, Theme: {(string.IsNullOrEmpty(Theme) ? "random" : Theme)}, Max players: {MaxPlayers}, Public: {IsPublic}, Time limit: {TimeLimitSeconds}s";
+            => $"Words: {WordCount}, Theme: {(string.IsNullOrEmpty(Theme) ? "random" : Theme)}, Max players: {MaxPlayers}, Public: {IsPublic}, Time limit: {TimeLimitSeconds}s, Tie breaker: {(TieBreaker ? "on" : "off")}";
     }
 
     public class GameStartItem
@@ -79,6 +81,28 @@ namespace WordSearchBattleAPI.Models
         public List<int> WinnerIds { get; set; } = [];
         public List<string> WinnerNames { get; set; } = [];
         public bool IsTie { get; set; }
+        //The round went to a tie breaker. Its hidden word, and the tied player who found it first (-1 when nobody did,
+        //or when they won because the other tied players left).
+        public bool TieBreaker { get; set; }
+        public string TieBreakerWord { get; set; } = string.Empty;
+        public int TieBreakerWinnerId { get; set; } = -1;
+    }
+
+    //The round ended in a tie and the host turned the tie breaker on (SocketDataType.TieBreaker): one more word is
+    //hidden on the board, not on the list, and the first tied player to find it wins. Sent when it starts, and again
+    //to a tied or watching player who rejoins while it is on.
+    public class TieBreakerItem
+    {
+        //The board with the new words in it: the same size, and the listed words where they were. The other letters
+        //are drawn again, so the new words do not show as the only letters that changed.
+        public string? LetterGrid { get; set; }
+        //Only these players may find the word.
+        public List<int> PlayerIds { get; set; } = [];
+        public List<string> PlayerNames { get; set; } = [];
+        //Letters in the hidden word, the one hint.
+        public int WordLength { get; set; }
+        //Seconds left to find it.
+        public int SecondsRemaining { get; set; }
     }
 
     public class WordItem
@@ -188,5 +212,7 @@ namespace WordSearchBattleAPI.Models
         PlayerConnection = 11,
         //Both ways: the host asks for room settings (RoomSettingsItem); the server sends everyone the settings as they now are.
         RoomSettings = 12,
+        //Server to client: a tie breaker started (TieBreakerItem). Older clients ignore it and wait for the results.
+        TieBreaker = 13,
     }
 }
