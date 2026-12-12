@@ -8,7 +8,8 @@ using WordSearchBattleShared.API;
 using WordSearchBattleShared.Models;
 
 //Battle (board NotebookBattle), in the Game canvas state: the letter board on a card, the round's theme and progress,
-//the word list (found words on the finder's marker, struck through, with their name) and the tally of finds.
+//the word list (found words struck through on their finders' markers, with the finders' names in small writing
+//above) and the tally of finds.
 //Also the 3-2-1 before results (board NotebookStates): a circled number over the dimmed board, and the time left
 //when the host set a time limit.
 public class BattleScreen : MonoBehaviour
@@ -19,10 +20,44 @@ public class BattleScreen : MonoBehaviour
     private const float BoardInset = 20f;
     private const float Right = 780f;
     private const float RightWidth = 452f;
-    private const float WordRow = 42f;
     private const float WordColumn = 192f;
     private const float WordGap = 24f;
-    private const float TallyRow = 44f;
+    private const float WordFontSize = 15f;
+    private const float WordMinFontSize = 9f;
+
+    //The word list starts under the header and, with the tally under it, ends by PageBottom. Its rows are as tall as
+    //that leaves room for, between MinWordRow (20 words and ten players) and MaxWordRow.
+    private const float ListTop = 132f;
+    private const float PageBottom = 700f;
+    private const float ListPadTop = 12f;
+    private const float ListPadBottom = 14f;
+    private const float MaxWordRow = 46f;
+    private const float MinWordRow = 32f;
+    //Below this the tally is drawn smaller, so the words keep room for their finders' names.
+    private const float RoomyWordRow = 40f;
+
+    //The tally, as drawn when there is room, and smaller.
+    private static readonly TallyLayout FullTally = new(gap: 18f, heading: 40f, headingSize: 26f, row: 44f, rowGap: 6f, nameSize: 22f, marksSize: 30f, swatchH: 16f);
+    private static readonly TallyLayout SmallTally = new(gap: 12f, heading: 32f, headingSize: 22f, row: 30f, rowGap: 4f, nameSize: 18f, marksSize: 24f, swatchH: 12f);
+
+    private readonly struct TallyLayout
+    {
+        public readonly float Gap, Heading, HeadingSize, Row, RowGap, NameSize, MarksSize, SwatchH;
+
+        public TallyLayout(float gap, float heading, float headingSize, float row, float rowGap, float nameSize, float marksSize, float swatchH)
+        {
+            Gap = gap;
+            Heading = heading;
+            HeadingSize = headingSize;
+            Row = row;
+            RowGap = rowGap;
+            NameSize = nameSize;
+            MarksSize = marksSize;
+            SwatchH = swatchH;
+        }
+
+        public float Height(int rows) => Heading + rows * (Row + RowGap);
+    }
 
     private GameClient _client;
     private GameDataObject _data;
@@ -203,7 +238,8 @@ public class BattleScreen : MonoBehaviour
 
     private void Refresh()
     {
-        if (_title == null)
+        //While hidden there is nothing to draw, and text is only measured once it is awake: OnEnable redraws.
+        if (_title == null || !isActiveAndEnabled)
             return;
 
         var words = _data._wordList ?? new List<string>();
@@ -211,105 +247,197 @@ public class BattleScreen : MonoBehaviour
 
         _title.text = string.IsNullOrEmpty(_data.RoundTheme) ? "Find the words" : RoundThemes.Display(_data.RoundTheme);
         var room = string.IsNullOrEmpty(_data._roomCode) ? string.Empty : $" · room {_data._roomCode}";
-        _progress.text = $"{found.Count} of {words.Count} found{room}";
+        _progress.text = $"{_data.FoundWordCount} of {words.Count} found{room}";
 
-        var listBottom = BuildWords(words, found);
-        BuildTally(listBottom + 18f, found);
+        var players = _data._playerList ?? new List<PlayerInfo>();
+        var wordRows = Mathf.Max(1, Mathf.CeilToInt(words.Count / 2f));
+        var tallyRows = TallyRows(players.Count);
+
+        //The words get what the tally leaves; if that is cramped, the tally is drawn smaller.
+        var space = PageBottom - ListTop - ListPadTop - ListPadBottom;
+        var tally = FullTally;
+        var rowHeight = (space - tally.Gap - tally.Height(tallyRows)) / wordRows;
+        if (rowHeight < RoomyWordRow)
+        {
+            tally = SmallTally;
+            rowHeight = (space - tally.Gap - tally.Height(tallyRows)) / wordRows;
+        }
+        rowHeight = Mathf.Floor(Mathf.Clamp(rowHeight, MinWordRow, MaxWordRow));
+
+        var listBottom = BuildWords(words, found, wordRows, rowHeight);
+        BuildTally(listBottom + tally.Gap, found, players, tally);
     }
 
-    //Two columns of words; a found word is struck through on the finder's marker, with their name after it.
-    private float BuildWords(List<string> words, List<FoundWord> found)
+    //Two columns of words. A found word is struck through on its finders' markers (one stripe each when several
+    //players found it, since a word can be in the grid twice), and their names sit above it in small writing.
+    private float BuildWords(List<string> words, List<FoundWord> found, int rows, float rowHeight)
     {
         foreach (Transform child in _words)
             Destroy(child.gameObject);
 
-        var rows = Mathf.Max(1, Mathf.CeilToInt(words.Count / 2f));
-        var height = rows * WordRow + 28f;
-        _wordCard.Place(Right, 132f, RightWidth, height);
+        var height = ListPadTop + rows * rowHeight + ListPadBottom;
+        _wordCard.Place(Right, ListTop, RightWidth, height);
+
+        //The names' line, then the word's.
+        var nameLine = Mathf.Clamp(Mathf.Round(rowHeight * 0.36f), 12f, 16f);
+        var wordLine = rowHeight - nameLine;
+        var wordSize = wordLine >= 26f ? WordFontSize : 13f;
+        var nameSize = nameLine >= 15f ? 13f : 11.5f;
 
         for (var i = 0; i < words.Count; i++)
         {
             var column = i / rows;
             var row = i % rows;
-            var entry = NbUI.Rect(words[i], _words).Place(22f + column * (WordColumn + WordGap), 14f + row * WordRow, WordColumn, WordRow);
-            NbUI.Image(entry, "Rule", null, Tok.Rule).rectTransform.Place(0f, WordRow - 1.5f, WordColumn, 1.5f);
+            var entry = NbUI.Rect(words[i], _words).Place(22f + column * (WordColumn + WordGap), ListPadTop + row * rowHeight, WordColumn, rowHeight);
+            NbUI.Image(entry, "Rule", null, Tok.Rule).rectTransform.Place(0f, rowHeight - 1.5f, WordColumn, 1.5f);
 
-            var finder = found.FirstOrDefault(x => x.Word == words[i]);
-            var isFound = !string.IsNullOrEmpty(finder.Word);
+            //Each player once, in the order they found it.
+            var finders = found.Where(x => x.Word == words[i]).GroupBy(x => x.PlayerId).Select(x => x.First()).ToList();
+            var isFound = finders.Count > 0;
 
-            Image mark = null;
-            if (isFound)
+            var marks = new List<Image>();
+            foreach (var finder in finders)
             {
-                mark = NbUI.Image(entry, "Mark", null, MarkerPalette.ToColor(finder.Color));
-                mark.rectTransform.Place(0f, 0f, 100f, WordRow);
+                var mark = NbUI.Image(entry, "Mark", null, MarkerPalette.ToColor(finder.Color));
+                mark.rectTransform.Place(0f, nameLine, 100f, wordLine);
                 mark.rectTransform.pivot = new Vector2(0f, 0.5f);
                 mark.rectTransform.anchoredPosition = new Vector2(0f, mark.rectTransform.anchoredPosition.y);
+                marks.Add(mark);
             }
 
             var text = isFound
-                ? NbUI.Text(entry, words[i], NbFont.MonoBold, 15f, NbUI.OnMarker, TextAlignmentOptions.MidlineLeft, "Word")
-                : NbUI.Text(entry, words[i], NbFont.MonoBold, 15f, Tok.Ink, TextAlignmentOptions.MidlineLeft, "Word");
+                ? NbUI.Text(entry, words[i], NbFont.MonoBold, wordSize, NbUI.OnMarker, TextAlignmentOptions.MidlineLeft, "Word")
+                : NbUI.Text(entry, words[i], NbFont.MonoBold, wordSize, Tok.Ink, TextAlignmentOptions.MidlineLeft, "Word");
             text.characterSpacing = 6.5f;
-            text.rectTransform.Place(4f, 0f, WordColumn - 4f, WordRow);
+            text.rectTransform.Place(4f, nameLine, WordColumn - 4f, wordLine);
+            FitWidth(text, WordColumn - 8f, WordMinFontSize);
             if (!isFound)
                 continue;
 
             text.fontStyle = FontStyles.Strikethrough;
-            var follow = mark.gameObject.AddComponent<MarkerUnderText>();
-            follow.Target = text;
-            follow.Padding = 8f;
-            follow.LineTop = 0f;
-            follow.LineHeight = WordRow;
-            follow.DayTop = 0.22f;
-            follow.DayBottom = 0.78f;
-            follow.NightCoversLine = false;
+            //The board's band, shared out between the finders' markers.
+            const float bandTop = 0.22f, bandBottom = 0.78f;
+            var stripe = (bandBottom - bandTop) / marks.Count;
+            for (var m = 0; m < marks.Count; m++)
+            {
+                var follow = marks[m].gameObject.AddComponent<MarkerUnderText>();
+                follow.Target = text;
+                follow.Padding = 8f;
+                follow.LineTop = nameLine;
+                follow.LineHeight = wordLine;
+                follow.DayTop = bandTop + m * stripe;
+                follow.DayBottom = bandTop + (m + 1) * stripe;
+                follow.NightCoversLine = false;
+            }
 
-            var by = NbUI.Text(entry, finder.PlayerName, NbFont.Hand, 15f, Tok.Muted, TextAlignmentOptions.MidlineLeft, "By");
-            by.Ellipsis().rectTransform.Place(0f, 0f, 90f, WordRow);
-            by.rectTransform.pivot = new Vector2(0f, 0.5f);
-            var after = by.gameObject.AddComponent<RightOf>();
-            after.Target = mark.rectTransform;
-            after.Gap = 8f;
-            after.Limit = WordColumn;
+            BuildFinders(entry, finders, nameLine, nameSize);
         }
 
-        return 132f + height;
+        return ListTop + height;
     }
 
+    //The finders over a word: a dash of their marker and their name, side by side. Names are cut short (with …)
+    //only when they do not all fit the column, the longest first.
+    private static void BuildFinders(RectTransform entry, List<FoundWord> finders, float nameLine, float nameSize)
+    {
+        const float swatchW = 12f, swatchGap = 4f, finderGap = 10f, left = 4f;
+        var swatchH = Mathf.Round(nameLine * 0.45f);
+        //Taller than the line, so the hand font's ascenders and descenders are not cut off.
+        var textHeight = Mathf.Ceil(nameSize * 1.8f);
+
+        var names = new List<TextMeshProUGUI>();
+        var wanted = new List<float>();
+        foreach (var finder in finders)
+        {
+            var name = string.IsNullOrEmpty(finder.PlayerName) ? "Player" : finder.PlayerName;
+            var text = NbUI.Text(entry, name, NbFont.Hand, nameSize, Tok.Muted, TextAlignmentOptions.MidlineLeft, "By");
+            text.Ellipsis();
+            names.Add(text);
+            wanted.Add(Mathf.Ceil(text.GetPreferredValues(name).x) + 1f);
+        }
+
+        var room = WordColumn - left - finders.Count * (swatchW + swatchGap) - (finders.Count - 1) * finderGap;
+        var widths = ShareOut(wanted, Mathf.Max(0f, room));
+
+        var x = left;
+        for (var i = 0; i < finders.Count; i++)
+        {
+            NbUI.Swatch(entry, MarkerPalette.ToColor(finders[i].Color), swatchW, swatchH, -6f)
+                .rectTransform.Place(x, (nameLine - swatchH) / 2f + 1f, swatchW, swatchH);
+            x += swatchW + swatchGap;
+
+            names[i].rectTransform.Place(x, (nameLine - textHeight) / 2f, widths[i], textHeight);
+            x += widths[i] + finderGap;
+        }
+    }
+
+    //Shares room between items that want the given widths: each gets what it wants if all fit, else the short ones
+    //keep theirs and the rest split what is left evenly.
+    private static List<float> ShareOut(List<float> wanted, float room)
+    {
+        var widths = new List<float>(wanted);
+        var order = Enumerable.Range(0, wanted.Count).OrderBy(i => wanted[i]).ToList();
+        var left = room;
+        for (var k = 0; k < order.Count; k++)
+        {
+            var share = left / (order.Count - k);
+            var width = Mathf.Min(wanted[order[k]], share);
+            widths[order[k]] = width;
+            left -= width;
+        }
+        return widths;
+    }
+
+    //Sets the text's font size down from its current one until its single line fits the width, but not below
+    //minSize. Unlike TextMeshPro's auto size, the size is set before layout, so MarkerUnderText measures the size
+    //drawn.
+    private static void FitWidth(TextMeshProUGUI text, float width, float minSize)
+    {
+        var wanted = text.GetPreferredValues(text.text).x;
+        if (wanted <= width || wanted <= 0f)
+            return;
+
+        text.fontSize = Mathf.Max(minSize, Mathf.Floor(text.fontSize * width / wanted * 2f) / 2f);
+    }
+
+    private static int TallyRows(int players)
+        => players > 3 ? Mathf.CeilToInt(players / 2f) : players;
+
     //Words per player, as tally marks; two columns when more than three people play.
-    private void BuildTally(float top, List<FoundWord> found)
+    private void BuildTally(float top, List<FoundWord> found, List<PlayerInfo> players, TallyLayout layout)
     {
         foreach (Transform child in _tally)
             Destroy(child.gameObject);
 
-        var players = _data._playerList ?? new List<PlayerInfo>();
         var twoColumns = players.Count > 3;
-        var rows = twoColumns ? Mathf.CeilToInt(players.Count / 2f) : players.Count;
+        var rows = TallyRows(players.Count);
         var columnWidth = twoColumns ? RightWidth / 2f : RightWidth;
         var nameWidth = twoColumns ? 96f : 130f;
 
-        _tally.Place(Right, top, RightWidth, 40f + rows * (TallyRow + 6f));
-        NbUI.Text(_tally, "Tally", NbFont.HandBold, 26f, Tok.Ink, TextAlignmentOptions.MidlineLeft, "Heading")
-            .rectTransform.Place(0f, 0f, 200f, 34f);
+        _tally.Place(Right, top, RightWidth, layout.Height(rows));
+        NbUI.Text(_tally, "Tally", NbFont.HandBold, layout.HeadingSize, Tok.Ink, TextAlignmentOptions.MidlineLeft, "Heading")
+            .rectTransform.Place(0f, 0f, 200f, layout.Heading - 6f);
 
         var selfId = _client.PlayerDetails.PlayerId;
         for (var i = 0; i < players.Count; i++)
         {
             var player = players[i];
             var x = twoColumns ? (i / rows) * columnWidth : 0f;
-            var y = 40f + (twoColumns ? i % rows : i) * (TallyRow + 6f);
-            var row = NbUI.Rect(player.PlayerName ?? "Player", _tally).Place(x, y, columnWidth, TallyRow);
+            var y = layout.Heading + (twoColumns ? i % rows : i) * (layout.Row + layout.RowGap);
+            var row = NbUI.Rect(player.PlayerName ?? "Player", _tally).Place(x, y, columnWidth, layout.Row);
 
-            NbUI.Swatch(row, MarkerPalette.ToColor(player.ColorEnum), 36f, 16f).rectTransform.Place(0f, 14f, 36f, 16f).Rotate(-4f);
+            NbUI.Swatch(row, MarkerPalette.ToColor(player.ColorEnum), 36f, layout.SwatchH).rectTransform
+                .Place(0f, (layout.Row - layout.SwatchH) / 2f, 36f, layout.SwatchH).Rotate(-4f);
 
             var name = player.PlayerId == selfId ? $"{player.PlayerName} (you)" : player.PlayerName;
-            NbUI.Text(row, name, NbFont.Hand, 22f, Tok.Ink, TextAlignmentOptions.MidlineLeft, "Name")
-                .ShrinkToFit(15f).rectTransform.Place(50f, 0f, nameWidth, TallyRow);
+            NbUI.Text(row, name, NbFont.Hand, layout.NameSize, Tok.Ink, TextAlignmentOptions.MidlineLeft, "Name")
+                .ShrinkToFit(13f).rectTransform.Place(50f, 0f, nameWidth, layout.Row);
 
-            var marks = NbUI.Text(row, Marks(found.Count(w => w.PlayerId == player.PlayerId)), NbFont.HandBold, 30f, Tok.Ink,
+            //Every find counts, so a player who found both copies of a word has two marks for it, as the server counts.
+            var marks = NbUI.Text(row, Marks(found.Count(w => w.PlayerId == player.PlayerId)), NbFont.HandBold, layout.MarksSize, Tok.Ink,
                                   TextAlignmentOptions.MidlineLeft, "Marks");
             marks.characterSpacing = 10f;
-            marks.rectTransform.Place(50f + nameWidth + 14f, 0f, columnWidth - nameWidth - 64f, TallyRow);
+            marks.rectTransform.Place(50f + nameWidth + 14f, 0f, columnWidth - nameWidth - 64f, layout.Row);
         }
     }
 
@@ -320,26 +448,5 @@ public class BattleScreen : MonoBehaviour
         if (count % 5 > 0)
             groups.Add(new string('|', count % 5));
         return string.Join(" ", groups);
-    }
-}
-
-//Keeps a rect just right of another one in the same parent (both with left pivots), e.g. a name after a
-//marker that is sized from its text.
-public class RightOf : MonoBehaviour
-{
-    public RectTransform Target;
-    public float Gap = 8f;
-    //The right edge it must stay inside (in the parent).
-    public float Limit = float.MaxValue;
-
-    private void LateUpdate()
-    {
-        if (Target == null)
-            return;
-
-        var rect = (RectTransform)transform;
-        var left = Target.anchoredPosition.x + Target.sizeDelta.x + Gap;
-        rect.anchoredPosition = new Vector2(left, rect.anchoredPosition.y);
-        rect.sizeDelta = new Vector2(Mathf.Max(0f, Limit - left), rect.sizeDelta.y);
     }
 }
