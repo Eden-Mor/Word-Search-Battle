@@ -55,8 +55,10 @@ namespace WordSearchBattleShared.Models
         public List<WordItem> FoundWords;
         //The round's theme (e.g. FantasyCreatures). Empty from servers that do not send it.
         public string Theme;
-        //Seconds left in the round; 0 when it has no time limit.
+        //Seconds of play left in the round, counted from when play begins; 0 when it has no time limit.
         public int SecondsRemaining;
+        //How long until play begins (the 3-2-1 before the board unlocks); 0 once it has, or from servers without one.
+        public int StartsInMilliseconds;
     }
 
     [Serializable]
