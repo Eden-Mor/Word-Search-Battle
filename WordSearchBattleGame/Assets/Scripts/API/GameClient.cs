@@ -477,6 +477,7 @@ namespace WordSearchBattleShared.API
             {
                 WordCount = settings.WordCount,
                 Theme = settings.Theme ?? string.Empty,
+                MaxWordLength = settings.MaxWordLength,
                 MaxPlayers = settings.MaxPlayers,
                 IsPublic = settings.IsPublic,
                 TimeLimitSeconds = settings.TimeLimitSeconds,
