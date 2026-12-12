@@ -10,6 +10,7 @@ public static class SoundCues
     private static AudioClip _ownWord;
     private static AudioClip _otherWord;
     private static AudioClip _countdownTick;
+    private static AudioClip _countdownGo;
     private static AudioClip _gameWon;
     private static AudioClip _gameOver;
 
@@ -24,6 +25,10 @@ public static class SoundCues
 
     public static void PlayCountdownTick()
         => Play(_countdownTick ??= CreateClip("CountdownTick", 0.15f, 30f, (880f, 0f)), 0.5f);
+
+    //The higher note at the end of the start countdown, when the board unlocks.
+    public static void PlayCountdownGo()
+        => Play(_countdownGo ??= CreateClip("CountdownGo", 0.35f, 10f, (1318.5f, 0f)), 0.6f);
 
     //A rising arpeggio for a win, two falling notes for a loss or a tie.
     public static void PlayGameOver(bool won)

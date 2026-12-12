@@ -10,7 +10,8 @@ using WordSearchBattleShared.Models;
 //Battle (board NotebookBattle), in the Game canvas state: the letter board on a card, the round's theme and progress,
 //the word list (found words on the finder's marker, struck through, with their name) and the tally of finds.
 //Also the 3-2-1 before results (board NotebookStates): a circled number over the dimmed board, and the time left
-//when the host set a time limit.
+//when the host set a time limit. The same circle counts 3-2-1-Go when a round is dealt, over a blank board: the
+//letters appear and unlock on Go, when the server starts taking words, so nobody gets a head start.
 public class BattleScreen : MonoBehaviour
 {
     public static BattleScreen Instance { get; private set; }
@@ -23,6 +24,10 @@ public class BattleScreen : MonoBehaviour
     private const float WordColumn = 192f;
     private const float WordGap = 24f;
     private const float TallyRow = 44f;
+    private const float NumberSize = 150f;
+    private const float GoSize = 112f;
+    //How long "Go!" stays up after the board unlocks.
+    private const float GoSeconds = 0.6f;
 
     private GameClient _client;
     private GameDataObject _data;
@@ -37,9 +42,15 @@ public class BattleScreen : MonoBehaviour
 
     private CanvasGroup _letters;
     private RectTransform _countdown;
+    private CanvasGroup _countdownGroup;
     private TextMeshProUGUI _countdownMessage;
     private TextMeshProUGUI _countdownNumber;
     private float _countdownEnd = -1f;
+
+    //The start countdown is up; _startShown is the number on it, and _goUntil when "Go!" comes down (-1 before Go).
+    private bool _startCountdown;
+    private int _startShown = -1;
+    private float _goUntil = -1f;
 
     public static BattleScreen Create(Transform parent, GameClient client, GameDataObject data)
     {
@@ -75,6 +86,7 @@ public class BattleScreen : MonoBehaviour
     private void Update()
     {
         UpdateTimer();
+        UpdateStartCountdown();
 
         if (_countdownEnd < 0f)
             return;
@@ -88,6 +100,9 @@ public class BattleScreen : MonoBehaviour
     {
         HideCountdown();
         _timerShown = -1;
+        //Also when we join or rejoin during the countdown: it shows what is left of it.
+        if (_data.IsCountingIn)
+            ShowStartCountdown();
         Refresh();
     }
 
@@ -105,7 +120,8 @@ public class BattleScreen : MonoBehaviour
             return;
         }
 
-        var left = Mathf.Max(0, Mathf.CeilToInt(endsAt - Time.unscaledTime));
+        //The whole limit while the start countdown runs: it counts from when play begins.
+        var left = Mathf.Max(0, Mathf.CeilToInt(endsAt - Mathf.Max(Time.unscaledTime, _data.RoundStartsAt)));
         if (left == _timerShown && _timer.gameObject.activeSelf)
             return;
 
@@ -139,6 +155,7 @@ public class BattleScreen : MonoBehaviour
         //The countdown: over the board, which shows through at 30%.
         _countdown = NbUI.Rect("Countdown", card);
         _countdown.Stretch();
+        _countdownGroup = _countdown.gameObject.AddComponent<CanvasGroup>();
 
         const float messageHeight = 44f, circleW = 210f, circleH = 190f, gap = 6f;
         var top = (BoardSize - (messageHeight + gap + circleH)) / 2f;
@@ -153,7 +170,7 @@ public class BattleScreen : MonoBehaviour
         paper.rectTransform.Place((BoardSize - circleW) / 2f, circleTop, circleW, circleH).Rotate(-4f);
         var circle = NbUI.PenCircle(_countdown, circleW, circleH, 4f, -4f);
         circle.rectTransform.Place((BoardSize - circleW) / 2f, circleTop, circleW, circleH).Rotate(-4f);
-        _countdownNumber = NbUI.Text(_countdown, "3", NbFont.HandBold, 150f, Tok.Pen, TextAlignmentOptions.Center, "Number");
+        _countdownNumber = NbUI.Text(_countdown, "3", NbFont.HandBold, NumberSize, Tok.Pen, TextAlignmentOptions.Center, "Number");
         _countdownNumber.rectTransform.Place((BoardSize - circleW) / 2f, circleTop + 8f, circleW, circleH);
 
         _countdown.gameObject.SetActive(false);
@@ -162,6 +179,9 @@ public class BattleScreen : MonoBehaviour
     //timeUp: the round ran out of time, rather than the last word being found.
     public void ShowCountdown(int seconds, bool timeUp = false)
     {
+        _startCountdown = false;
+        _countdownGroup.blocksRaycasts = true;
+        _countdownNumber.fontSize = NumberSize;
         _countdownMessage.text = timeUp ? "Time's up! Results in…" : "Last word found! Results in…";
         _countdownEnd = Time.unscaledTime + Mathf.Max(1, seconds);
         _countdownNumber.text = Mathf.Max(1, seconds).ToString();
@@ -173,10 +193,73 @@ public class BattleScreen : MonoBehaviour
     public void HideCountdown()
     {
         _countdownEnd = -1f;
+        _startCountdown = false;
+        _goUntil = -1f;
         if (_countdown != null)
+        {
             _countdown.gameObject.SetActive(false);
-        if (_letters != null)
-            _letters.alpha = 1f;
+            _countdownGroup.blocksRaycasts = true;
+            _countdownNumber.fontSize = NumberSize;
+        }
+        LockLetters(false);
+    }
+
+    //The letters are hidden as well as locked while the start countdown runs, so nobody can look for words early.
+    private void LockLetters(bool locked)
+    {
+        if (_letters == null)
+            return;
+
+        _letters.alpha = locked ? 0f : 1f;
+        _letters.blocksRaycasts = !locked;
+    }
+
+    private void ShowStartCountdown()
+    {
+        _countdownEnd = -1f;
+        _startCountdown = true;
+        _startShown = -1;
+        _goUntil = -1f;
+        _countdownMessage.text = "Pens ready…";
+        _countdownNumber.fontSize = NumberSize;
+        _countdownGroup.blocksRaycasts = true;
+        _countdown.gameObject.SetActive(true);
+        LockLetters(true);
+        UpdateStartCountdown();
+    }
+
+    //3, 2, 1 with a tick each, then "Go!" as the board unlocks, which stays up a moment without blocking the board.
+    private void UpdateStartCountdown()
+    {
+        if (!_startCountdown)
+            return;
+
+        var left = Mathf.CeilToInt(_data.RoundStartsAt - Time.unscaledTime);
+        if (left > 0)
+        {
+            if (left == _startShown)
+                return;
+
+            _startShown = left;
+            _countdownNumber.text = left.ToString();
+            SoundCues.PlayCountdownTick();
+            return;
+        }
+
+        if (_goUntil < 0f)
+        {
+            _goUntil = Time.unscaledTime + GoSeconds;
+            _countdownMessage.text = "Find the words!";
+            _countdownNumber.text = "Go!";
+            _countdownNumber.fontSize = GoSize;
+            _countdownGroup.blocksRaycasts = false;
+            LockLetters(false);
+            SoundCues.PlayCountdownGo();
+            return;
+        }
+
+        if (Time.unscaledTime >= _goUntil)
+            HideCountdown();
     }
 
     //---- header: theme, progress, Leave ----
