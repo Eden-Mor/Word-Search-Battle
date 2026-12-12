@@ -22,6 +22,19 @@ public class ResultsScreen : MonoBehaviour
     private const int WordsPerLine = 52;
     private const float WordsLineHeight = 20f;
     private const float PerWord = 72f;
+    //The heading line: 84 pt, the circle's padding either side of the circled text, the gap before "wins!", and room for
+    //the circle's tilt. The circled text and "wins!" shrink together to fit the left column.
+    private const float HeadingSize = 84f;
+    private const int CirclePadding = 22;
+    private const float HeadingSpacing = 18f;
+    private const float HeadingSlack = 8f;
+    //Tied names are circled down to this size; a tie any longer (long names, three or more players) is circled as
+    //"Tie!" with who tied wrapped beside it (two lines at 28 pt, down to four at 14 pt for ten 16-character names).
+    private const float MinTieSize = 52f;
+    private const float TiedNamesSize = 30f;
+    private const float TiedNamesMinSize = 14f;
+    //The longest list of names the round notes give for a tie for second; a longer one is given as a count.
+    private const int SecondNamesLength = 32;
 
     private GameClient _client;
     private GameDataObject _data;
@@ -29,6 +42,14 @@ public class ResultsScreen : MonoBehaviour
     private TextMeshProUGUI _subtitle;
     private TextMeshProUGUI _winner;
     private TextMeshProUGUI _wins;
+    private TextMeshProUGUI _tiedNames;
+    private LayoutElement _tiedNamesLayout;
+    //What the heading says, fitted a frame late (TMP cannot measure before it is awake): the circled text, the word after
+    //it, and who tied (null without a tie).
+    private string _circled = string.Empty;
+    private string _tail = string.Empty;
+    private List<string> _tied;
+    private bool _headingDirty;
     private RectTransform _rows;
     private RectTransform _notes;
     private TextMeshProUGUI _notesText;
@@ -61,13 +82,13 @@ public class ResultsScreen : MonoBehaviour
 
         //"<name> wins!": the name circled in pen. A row, so the circle follows the name's width.
         var heading = NbUI.Rect("Heading", page).Place(Left, 98f, LeftWidth, 92f);
-        var row = NbUI.Row(heading, 18f);
+        var row = NbUI.Row(heading, HeadingSpacing);
         row.childControlHeight = true;
         row.childForceExpandHeight = true;
 
         var holder = NbUI.Rect("Winner", heading);
         var holderRow = NbUI.Row(holder, 0f, TextAnchor.MiddleCenter);
-        holderRow.padding = new RectOffset(22, 22, 0, 0);
+        holderRow.padding = new RectOffset(CirclePadding, CirclePadding, 0, 0);
         holderRow.childForceExpandHeight = true;
         holder.Rotate(-3f);
 
@@ -76,8 +97,15 @@ public class ResultsScreen : MonoBehaviour
         circle.gameObject.AddComponent<LayoutElement>().ignoreLayout = true;
         circle.gameObject.AddComponent<PenEllipseFit>().Thickness = 3f;
 
-        _winner = NbUI.Text(holder, "", NbFont.HandBold, 84f, Tok.Ink, TextAlignmentOptions.Center, "Name");
-        _wins = NbUI.Text(heading, "wins!", NbFont.HandBold, 84f, Tok.Ink, TextAlignmentOptions.MidlineLeft, "Wins");
+        _winner = NbUI.Text(holder, "", NbFont.HandBold, HeadingSize, Tok.Ink, TextAlignmentOptions.Center, "Name");
+        _wins = NbUI.Text(heading, "wins!", NbFont.HandBold, HeadingSize, Tok.Ink, TextAlignmentOptions.MidlineLeft, "Wins");
+
+        //Beside a circled "Tie!": who tied, wrapped and shrunk to the heading's height (its width is set when fitted).
+        _tiedNames = NbUI.Text(heading, "", NbFont.HandBold, TiedNamesSize, Tok.Ink, TextAlignmentOptions.Left, "TiedNames");
+        _tiedNames.enableWordWrapping = true;
+        _tiedNames.ShrinkToFit(TiedNamesMinSize).Ellipsis();
+        _tiedNamesLayout = _tiedNames.gameObject.AddComponent<LayoutElement>();
+        _tiedNames.gameObject.SetActive(false);
 
         _rows = NbUI.Rect("Players", page).Place(Left, 220f, LeftWidth, 470f);
     }
@@ -94,7 +122,8 @@ public class ResultsScreen : MonoBehaviour
         _notesText = NbUI.Text(_notes, "", NbFont.Hand, 21f, NbUI.OnMarker, TextAlignmentOptions.TopLeft, "Notes");
         _notesText.enableWordWrapping = true;
         _notesText.lineSpacing = 6f;
-        _notesText.ShrinkToFit(15f).rectTransform.Place(28f, 66f, RightWidth - 56f, notesHeight - 66f - 18f);
+        //Long names can still make the notes too long for the sticky at 15 pt: cut them off on it, not over the buttons.
+        _notesText.ShrinkToFit(15f).Ellipsis().rectTransform.Place(28f, 66f, RightWidth - 56f, notesHeight - 66f - 18f);
 
         var y = top + notesHeight + 28f;
         _newPage = NbUI.Button(page, "New page, same friends", NbButtonStyle.Primary, 30f, radius: 14f)
@@ -167,20 +196,11 @@ public class ResultsScreen : MonoBehaviour
 
         var selfWon = winnerIds.Contains(_client.PlayerDetails.PlayerId);
         if (isTie)
-        {
-            _winner.text = JoinNames(winners);
-            _wins.text = "tie!";
-        }
+            SetHeading(JoinNames(winners), "tie!", winners);
         else if (selfWon)
-        {
-            _winner.text = "You";
-            _wins.text = "win!";
-        }
+            SetHeading("You", "win!");
         else
-        {
-            _winner.text = winners.FirstOrDefault() ?? "Nobody";
-            _wins.text = "wins!";
-        }
+            SetHeading(winners.FirstOrDefault() ?? "Nobody", "wins!");
 
         BuildRows(players, found);
         _notesText.text = Notes(players, found);
@@ -189,6 +209,51 @@ public class ResultsScreen : MonoBehaviour
         gameObject.SetActive(true);
         transform.SetAsLastSibling();
         return selfWon;
+    }
+
+    private void SetHeading(string circled, string tail, List<string> tied = null)
+    {
+        _circled = circled;
+        _tail = tail;
+        _tied = tied;
+        _winner.text = circled;
+        _wins.text = tail;
+        _headingDirty = true;
+    }
+
+    private void LateUpdate()
+    {
+        if (!_headingDirty)
+            return;
+
+        _headingDirty = false;
+        FitHeading();
+    }
+
+    //Shrinks the circled text and the word after it together until the line fits the left column. A tie that would
+    //shrink below MinTieSize is circled as "Tie!" at full size, with who tied wrapped beside it instead.
+    private void FitHeading()
+    {
+        var room = LeftWidth - 2f * CirclePadding - HeadingSpacing - HeadingSlack;
+        _winner.fontSize = _wins.fontSize = HeadingSize;
+        var width = _winner.GetPreferredValues(_circled).x + _wins.GetPreferredValues(_tail).x;
+        var size = width > room ? HeadingSize * room / width : HeadingSize;
+
+        var beside = _tied != null && size < MinTieSize;
+        _wins.gameObject.SetActive(!beside);
+        _tiedNames.gameObject.SetActive(beside);
+        if (!beside)
+        {
+            _winner.text = _circled;
+            _wins.text = _tail;
+            _winner.fontSize = _wins.fontSize = size;
+            return;
+        }
+
+        _winner.text = "Tie!";
+        var circle = _winner.GetPreferredValues(_winner.text).x + 2f * CirclePadding;
+        _tiedNamesLayout.minWidth = _tiedNamesLayout.preferredWidth = LeftWidth - circle - HeadingSpacing - HeadingSlack;
+        _tiedNames.text = $"{JoinNames(_tied)} share the win";
     }
 
     public void Hide()
@@ -258,7 +323,11 @@ public class ResultsScreen : MonoBehaviour
         {
             var second = players.Where(x => x.WordsCorrect == counts[1]).Select(x => x.PlayerName).ToList();
             if (second.Count > 1)
-                lines.Add($"{JoinNames(second)} tied for second.");
+            {
+                //Named while that fits a line of the sticky at its smallest size; counted when the names are too long.
+                var names = JoinNames(second);
+                lines.Add(names.Length <= SecondNamesLength ? $"{names} tied for second." : $"{second.Count} players tied for second.");
+            }
         }
 
         return string.Join("\n", lines);
