@@ -84,13 +84,19 @@ public class GameBoardLogic
     {
         //The finder may have left since (words redrawn after a rejoin).
         var player = _gameDataObject._playerList.FirstOrDefault(x => x.PlayerId == item.PlayerId);
-        _gameDataObject.AddFoundWord(new FoundWord
+        var isNew = _gameDataObject.AddFoundWord(new FoundWord
         {
             Word = item.Word,
+            StartX = item.StartX,
+            StartY = item.StartY,
+            Direction = item.Direction,
             PlayerId = item.PlayerId,
             PlayerName = player.PlayerName ?? string.Empty,
             Color = item.Color,
         });
+        //Already on the board (a repeat from the server).
+        if (!isNew)
+            return;
 
         if (playSound)
             SoundCues.PlayWordFound(item.PlayerId == _gameClient.PlayerDetails.PlayerId);

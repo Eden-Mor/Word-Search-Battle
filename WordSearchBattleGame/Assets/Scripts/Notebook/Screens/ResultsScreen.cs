@@ -162,7 +162,8 @@ public class ResultsScreen : MonoBehaviour
         var total = _data._wordList?.Count ?? 0;
 
         var theme = string.IsNullOrEmpty(_data.RoundTheme) ? "This round" : RoundThemes.Display(_data.RoundTheme);
-        _subtitle.text = found.Count >= total && total > 0 ? $"{theme} · every word found" : $"{theme} · {found.Count} of {total} words found";
+        var foundCount = _data.FoundWordCount;
+        _subtitle.text = foundCount >= total && total > 0 ? $"{theme} · every word found" : $"{theme} · {foundCount} of {total} words found";
 
         var selfWon = winnerIds.Contains(_client.PlayerDetails.PlayerId);
         if (isTie)

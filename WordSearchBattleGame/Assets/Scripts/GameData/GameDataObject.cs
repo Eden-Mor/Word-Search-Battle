@@ -1,19 +1,28 @@
 ﻿using System;
 using System.Collections.Generic;
 using System.Drawing;
+using System.Linq;
 using UnityEngine;
 using UnityEngine.Events;
+using WordSearchBattleShared.Enums;
 using WordSearchBattleShared.Models;
 
 namespace Assets.Scripts.GameData
 {
-    //A word someone found this round, in the order they were found (as far as this client saw them).
+    //A word someone found this round, in the order they were found (as far as this client saw them). A word that is
+    //in the grid twice can be found twice, by the same player or by two, so a find is a word at a place on the board.
     public struct FoundWord
     {
         public string Word;
+        public int StartX;
+        public int StartY;
+        public DirectionEnum Direction;
         public int PlayerId;
         public string PlayerName;
         public KnownColor Color;
+
+        public bool SamePlace(FoundWord other)
+            => Word == other.Word && StartX == other.StartX && StartY == other.StartY && Direction == other.Direction;
     }
 
     public class GameDataObject : MonoBehaviour
@@ -42,8 +51,12 @@ namespace Assets.Scripts.GameData
         //The round's theme (server name, e.g. FantasyCreatures). Empty if the server did not say.
         public string RoundTheme { get; private set; } = string.Empty;
 
-        //This round's finds, oldest first. Cleared when a round starts.
+        //This round's finds, oldest first: every find, so a word in the grid twice can be here twice. Cleared when a
+        //round starts.
         public List<FoundWord> FoundWords { get; } = new();
+
+        //How many of the round's words have been found at least once.
+        public int FoundWordCount => FoundWords.Select(x => x.Word).Distinct().Count();
 
         //When the round runs out of time (Time.unscaledTime), or -1 when it has no time limit.
         public float RoundEndsAt { get; private set; } = -1f;
@@ -174,14 +187,15 @@ namespace Assets.Scripts.GameData
             RoundStarted?.Invoke();
         }
 
-        public void AddFoundWord(FoundWord found)
+        //False when this find was already known: the server may repeat one (e.g. after a rejoin).
+        public bool AddFoundWord(FoundWord found)
         {
-            //A word is found once; the server may repeat it (e.g. after a rejoin).
-            if (FoundWords.Exists(x => x.Word == found.Word))
-                return;
+            if (FoundWords.Exists(x => x.SamePlace(found)))
+                return false;
 
             FoundWords.Add(found);
             WordFound?.Invoke(found);
+            return true;
         }
     }
 }
