@@ -12,7 +12,7 @@ using WordSearchBattleShared.Models;
 //above) and the tally of finds.
 //Also the 3-2-1 before results (board NotebookStates): a circled number over the dimmed board, and the time left
 //when the host set a time limit. The same circle counts 3-2-1-Go when a round is dealt, over a blank board: the
-//letters appear and unlock on Go, when the server starts taking words, so nobody gets a head start.
+//letters appear and unlock as Go comes down, just after the server starts taking words, so nobody gets a head start.
 public class BattleScreen : MonoBehaviour
 {
     public static BattleScreen Instance { get; private set; }
@@ -61,7 +61,7 @@ public class BattleScreen : MonoBehaviour
     }
     private const float NumberSize = 150f;
     private const float GoSize = 112f;
-    //How long "Go!" stays up after the board unlocks.
+    //How long "Go!" stays up, on the blank board, before the letters appear and unlock.
     private const float GoSeconds = 0.6f;
 
     private GameClient _client;
@@ -310,7 +310,8 @@ public class BattleScreen : MonoBehaviour
         UpdateStartCountdown();
     }
 
-    //3, 2, 1 with a tick each, then "Go!" as the board unlocks, which stays up a moment without blocking the board.
+    //3, 2, 1 with a tick each, then "Go!" for a moment on the same blank board; the letters appear and unlock as Go
+    //comes down, so the whole board shows at once instead of peeking out around the circle.
     private void UpdateStartCountdown()
     {
         if (!_startCountdown)
@@ -334,8 +335,6 @@ public class BattleScreen : MonoBehaviour
             _countdownMessage.text = "Find the words!";
             _countdownNumber.text = "Go!";
             _countdownNumber.fontSize = GoSize;
-            _countdownGroup.blocksRaycasts = false;
-            LockLetters(false);
             SoundCues.PlayCountdownGo();
             return;
         }
