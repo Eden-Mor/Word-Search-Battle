@@ -289,6 +289,14 @@ public static class NbUI
             input.selectionColor = WithAlpha(pen, 0.3f);
         });
 
+#if UNITY_WEBGL && !UNITY_EDITOR
+        //In a phone or tablet browser TMP never opens the on-screen keyboard (it keeps it hidden on WebGL), so tapping
+        //the field gives the WebGLInput plugin's HTML input, which does. Added after the TMP_InputField, which its
+        //Awake looks for. Desktop browsers type straight into TMP as before.
+        if (Application.isMobilePlatform)
+            root.gameObject.AddComponent<WebGLSupport.WebGLInput>();
+#endif
+
         root.gameObject.SetActive(true);
         return input;
     }

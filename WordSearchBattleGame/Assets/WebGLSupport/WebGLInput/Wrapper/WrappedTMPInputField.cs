@@ -25,7 +25,25 @@ namespace WebGLSupport
         public string text
         {
             get { return input.text; }
-            set { input.text = FixContentTypeByInputField(value); }
+            set { input.text = ApplyValidateInput(FixContentTypeByInputField(value)); }
+        }
+
+        /// <summary>
+        /// TMP_InputField.text = "xxx" skips onValidateInput and the character limit too,
+        /// so run the text from the HTML input through them, as typing into TMP would.
+        /// </summary>
+        private string ApplyValidateInput(string inText)
+        {
+            if (input.onValidateInput == null || string.IsNullOrEmpty(inText)) return inText;
+
+            var res = new System.Text.StringBuilder(inText.Length);
+            foreach (var ch in inText)
+            {
+                if (input.characterLimit > 0 && res.Length >= input.characterLimit) break;
+                var c = input.onValidateInput(res.ToString(), res.Length, ch);
+                if (c != '\0') res.Append(c);
+            }
+            return res.ToString();
         }
 
         /// <summary>
