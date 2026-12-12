@@ -62,8 +62,11 @@ namespace WordSearchBattleAPI.Models
         public List<WordItem> FoundWords { get; set; } = [];
         //The round's theme, as in DataWords.xml (e.g. FantasyCreatures), for the players' headers.
         public string? Theme { get; set; }
-        //Seconds left in the round, or 0 when the round has no time limit.
+        //Seconds of play left in the round, counted from when play begins, or 0 when the round has no time limit.
         public int SecondsRemaining { get; set; }
+        //How long until play begins: the board stays locked under a 3-2-1 until then. 0 once play has begun.
+        //Older clients ignore it and show the board at once; the server ignores their finds until play begins.
+        public int StartsInMilliseconds { get; set; }
     }
 
     public class GameEndingItem

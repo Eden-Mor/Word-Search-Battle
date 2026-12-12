@@ -61,6 +61,10 @@ namespace Assets.Scripts.GameData
         //When the round runs out of time (Time.unscaledTime), or -1 when it has no time limit.
         public float RoundEndsAt { get; private set; } = -1f;
 
+        //When play begins (Time.unscaledTime): until then the board is locked under the start countdown.
+        public float RoundStartsAt { get; private set; } = -1f;
+        public bool IsCountingIn => Time.unscaledTime < RoundStartsAt;
+
         //The room settings as the server last sent them. Until they arrive (or from a server without room settings)
         //HasRoomSettings is false, and anyone may start a round.
         public RoomSettingsItem RoomSettings { get; private set; }
@@ -170,13 +174,15 @@ namespace Assets.Scripts.GameData
             RoomSettingsChanged?.Invoke();
         }
 
-        //secondsRemaining: 0 when the round has no time limit.
-        public void StartRound(List<string> wordList, char[,] letterGrid, string theme, int secondsRemaining = 0)
+        //secondsRemaining: seconds of play, from when play begins; 0 when the round has no time limit.
+        //startsInMilliseconds: how long the start countdown has left; 0 when play has begun.
+        public void StartRound(List<string> wordList, char[,] letterGrid, string theme, int secondsRemaining = 0, int startsInMilliseconds = 0)
         {
             _wordList = wordList ?? new();
             _letterGrid = letterGrid;
             RoundTheme = theme ?? string.Empty;
-            RoundEndsAt = secondsRemaining > 0 ? Time.unscaledTime + secondsRemaining : -1f;
+            RoundStartsAt = Time.unscaledTime + Mathf.Max(0, startsInMilliseconds) / 1000f;
+            RoundEndsAt = secondsRemaining > 0 ? RoundStartsAt + secondsRemaining : -1f;
             FoundWords.Clear();
             RoundStarted?.Invoke();
         }
