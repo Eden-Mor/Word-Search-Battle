@@ -41,6 +41,14 @@ public class BattleScreen : MonoBehaviour
     private TextMeshProUGUI _countdownNumber;
     private float _countdownEnd = -1f;
 
+    //The 3-2-1 covers the board for the last OverlaySeconds of the ending. Before that (the server gives the last
+    //word a longer ending) the board stays at full strength, so everyone sees the last stroke land.
+    private const float OverlaySeconds = 3f;
+    //While the round ends after the last word: that word circled in pen on the list, and who found it under the board.
+    private Image _lastWordCircle;
+    private TextMeshProUGUI _lastWordNote;
+    private string _lastWord;
+
     public static BattleScreen Create(Transform parent, GameClient client, GameDataObject data)
     {
         var page = NbUI.Page(parent, "BattleScreen");
@@ -57,6 +65,7 @@ public class BattleScreen : MonoBehaviour
         screen._words = NbUI.Rect("List", screen._wordCard);
         screen._words.Stretch();
         screen._tally = NbUI.Rect("Tally", page);
+        screen.BuildLastWord(page);
 
         data.RoundStarted += screen.OnRoundStarted;
         data.WordFound += _ => screen.Refresh();
@@ -79,8 +88,13 @@ public class BattleScreen : MonoBehaviour
         if (_countdownEnd < 0f)
             return;
 
+        UpdateLastWordCircle();
+        var remaining = _countdownEnd - Time.unscaledTime;
+        if (!_countdown.gameObject.activeSelf && remaining <= OverlaySeconds)
+            ShowCountdownOverlay();
+
         //Holds at 1 until the results arrive.
-        var left = Mathf.Max(1, Mathf.CeilToInt(_countdownEnd - Time.unscaledTime));
+        var left = Mathf.Max(1, Mathf.CeilToInt(remaining));
         _countdownNumber.text = left.ToString();
     }
 
@@ -165,6 +179,16 @@ public class BattleScreen : MonoBehaviour
         _countdownMessage.text = timeUp ? "Time's up! Results in…" : "Last word found! Results in…";
         _countdownEnd = Time.unscaledTime + Mathf.Max(1, seconds);
         _countdownNumber.text = Mathf.Max(1, seconds).ToString();
+        if (!timeUp)
+            ShowLastWord();
+        //A longer ending keeps the board clear at first: Update brings the 3-2-1 up when OverlaySeconds are left.
+        if (seconds <= OverlaySeconds)
+            ShowCountdownOverlay();
+    }
+
+    //The circled number over the board, which shows through at 30%.
+    private void ShowCountdownOverlay()
+    {
         _countdown.gameObject.SetActive(true);
         if (_letters != null)
             _letters.alpha = 0.3f;
@@ -177,6 +201,59 @@ public class BattleScreen : MonoBehaviour
             _countdown.gameObject.SetActive(false);
         if (_letters != null)
             _letters.alpha = 1f;
+
+        _lastWord = null;
+        if (_lastWordCircle != null)
+            _lastWordCircle.gameObject.SetActive(false);
+        if (_lastWordNote != null)
+            _lastWordNote.gameObject.SetActive(false);
+    }
+
+    //---- the last word, while the round ends: circled on the list, and who found it under the board ----
+
+    private void BuildLastWord(RectTransform page)
+    {
+        //Over the word list's entries (a later sibling of the list), placed on the word's entry by UpdateLastWordCircle.
+        _lastWordCircle = NbUI.PenCircle(_wordCard, WordColumn + 18f, 54f, 3f, -2f);
+        _lastWordCircle.gameObject.SetActive(false);
+
+        //In the strip between the board card (top 32) and the bottom of the page.
+        _lastWordNote = NbUI.Text(page, "", NbFont.HandBold, 28f, Tok.Pen, TextAlignmentOptions.Center, "LastWord");
+        _lastWordNote.ShrinkToFit(18f).rectTransform.Place(120f, 32f + BoardSize + 14f, BoardSize, 40f).Rotate(-1f);
+        _lastWordNote.gameObject.SetActive(false);
+    }
+
+    //The word whose find ended the round is the newest one when the ending arrives.
+    private void ShowLastWord()
+    {
+        var found = _data.FoundWords;
+        if (found.Count == 0)
+            return;
+
+        var last = found[found.Count - 1];
+        _lastWord = last.Word;
+        _lastWordNote.text = string.IsNullOrEmpty(last.PlayerName)
+            ? $"{last.Word} was the last word!"
+            : $"{last.PlayerName} found the last word: {last.Word}!";
+        _lastWordNote.gameObject.SetActive(true);
+        UpdateLastWordCircle();
+    }
+
+    //Keeps the circle on the word's entry, which moves when the list is redrawn (e.g. a player leaves).
+    private void UpdateLastWordCircle()
+    {
+        if (_lastWordCircle == null)
+            return;
+
+        var entry = string.IsNullOrEmpty(_lastWord) ? null : _words.Find(_lastWord) as RectTransform;
+        _lastWordCircle.gameObject.SetActive(entry != null);
+        if (entry == null)
+            return;
+
+        var rect = _lastWordCircle.rectTransform;
+        rect.anchorMin = entry.anchorMin;
+        rect.anchorMax = entry.anchorMax;
+        rect.anchoredPosition = entry.anchoredPosition;
     }
 
     //---- header: theme, progress, Leave ----
