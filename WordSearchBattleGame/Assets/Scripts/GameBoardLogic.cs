@@ -61,6 +61,16 @@ public class GameBoardLogic
         _gameClient.OnGameEnding = item => { if (IsShowingBoard()) _gameView.GameEnding(item.SecondsRemaining, item.TimeUp); };
         _gameClient.OnRoomSettings = _gameDataObject.SetRoomSettings;
         _gameClient.OnGameComplete = result => { if (IsShowingBoard()) GameComplete(result); };
+        _gameClient.OnPlayerReady = item => _gameDataObject.SetPlayerReady(item.PlayerId, item.IsReady);
+        _gameClient.OnBackToLobby = BackToLobby;
+    }
+
+    //The host took everyone from the results back to the lobby. The server sends it only when no round is on.
+    private void BackToLobby()
+    {
+        if (ResultsScreen.Instance != null)
+            ResultsScreen.Instance.Hide();
+        CanvasStateController.DisplayRoomSetup();
     }
 
     //A player who joins while a round is on has no board until the next round starts,

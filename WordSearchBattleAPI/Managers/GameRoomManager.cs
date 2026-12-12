@@ -157,6 +157,8 @@ namespace WordSearchBattleAPI.Managers
         {
             bool roomIsEmpty;
             bool masterChanged = false;
+            //The new host, when they had said they were ready: the host has no ready mark.
+            PlayerInfo? newMasterNoLongerReady = null;
 
             lock (seatLock)
             {
@@ -174,6 +176,13 @@ namespace WordSearchBattleAPI.Managers
                 {
                     masterPlayerId = seats.Values.OrderBy(x => !x.IsConnected).ThenBy(x => x.Info.PlayerId).First().Info.PlayerId;
                     masterChanged = true;
+
+                    var newMaster = seats[masterPlayerId].Info;
+                    if (newMaster.IsReady)
+                    {
+                        newMaster.IsReady = false;
+                        newMasterNoLongerReady = newMaster;
+                    }
                 }
             }
 
@@ -188,15 +197,17 @@ namespace WordSearchBattleAPI.Managers
                 ConsoleLog.WriteLine($"Player {masterPlayerId} is now the host of room {masterPlayerInfo.RoomCode}.");
 
             _ = RemovePlayerGameSessionAsync(seat.Info);
-            _ = SendOutPlayerLeftAndSettingsAsync(seat.Info);
+            _ = SendOutPlayerLeftAndSettingsAsync(seat.Info, newMasterNoLongerReady);
             return true;
         }
 
         //The settings go out after the player left, so a new host and the smaller seat count reach everyone.
-        private async Task SendOutPlayerLeftAndSettingsAsync(PlayerInfo player)
+        private async Task SendOutPlayerLeftAndSettingsAsync(PlayerInfo player, PlayerInfo? noLongerReady)
         {
             await SendOutPlayerLeftAsync(player, CancellationToken.None);
             await SendOutRoomSettingsAsync(CancellationToken.None);
+            if (noLongerReady != null)
+                await SendOutPlayerReadyAsync(noLongerReady, CancellationToken.None);
         }
 
         private static void StopGraceTimer(PlayerSeat seat)
@@ -303,6 +314,7 @@ namespace WordSearchBattleAPI.Managers
 
             PlayerSeat? seat;
             WebSocket? oldSocket = null;
+            bool wasReady = false;
 
             lock (seatLock)
             {
@@ -315,6 +327,10 @@ namespace WordSearchBattleAPI.Managers
                     seat.Socket = socket;
                     seat.Info.Disconnected = false;
                     StopGraceTimer(seat);
+
+                    //Coming back, the player says again when they are ready.
+                    wasReady = seat.Info.IsReady;
+                    seat.Info.IsReady = false;
                 }
             }
 
@@ -336,6 +352,8 @@ namespace WordSearchBattleAPI.Managers
             await SendRoomSettingsAsync(socket, token);
             await SendGameStateAsync(socket, token);
             await SendOutPlayerConnectionAsync(seat.Info, token);
+            if (wasReady)
+                await SendOutPlayerReadyAsync(seat.Info, token);
             await ReadStreamRecursivelyAsync(socket, seat.Info, token);
         }
 
@@ -557,6 +575,12 @@ namespace WordSearchBattleAPI.Managers
                 case SocketDataType.RoomSettings:
                     await RoomSettingsChangeAsync(result.Data, playerInfo, socket, token);
                     break;
+                case SocketDataType.PlayerReady:
+                    await PlayerReadyRequestedAsync(result.Data, playerInfo, socket, token);
+                    break;
+                case SocketDataType.BackToLobby:
+                    await BackToLobbyRequestedAsync(playerInfo, token);
+                    break;
             }
         }
 
@@ -627,6 +651,9 @@ namespace WordSearchBattleAPI.Managers
             }
             else if (gameSession.GameSessionStatusCode == GameSessionStatus.Completed && lastEndData != null)
                 await SendDataToUserAsync(SocketDataType.End, lastEndData, socket, token);
+            //The host took the room back to the lobby while this player was away (or no round was played yet).
+            else if (gameSession.GameSessionStatusCode == GameSessionStatus.WaitingForPlayers)
+                await SendDataToUserAsync(SocketDataType.BackToLobby, string.Empty, socket, token);
         }
 
         //A player who joins during the start countdown has missed nothing, so they play the round: they get a marker
@@ -757,6 +784,73 @@ namespace WordSearchBattleAPI.Managers
 
         private async Task SendOutPlayerLeftAsync(PlayerInfo data, CancellationToken token)
             => await SendDataToUsersAsync(SocketDataType.PlayerLeft, data, token);
+
+        private async Task SendOutPlayerReadyAsync(PlayerInfo player, CancellationToken token)
+            => await SendDataToUsersAsync(SocketDataType.PlayerReady, new PlayerReadyItem { PlayerId = player.PlayerId, IsReady = player.IsReady }, token);
+
+        //A player who is not the host says whether they are ready for the next round, in the lobby or on the results.
+        //A request that is not taken (from the host, during a round, or unreadable) gets the player's ready state back,
+        //to them only, so their button shows what the server has. Never an error: that would disconnect them.
+        private async Task PlayerReadyRequestedAsync(string? data, PlayerResultInfo playerInfo, WebSocket socket, CancellationToken token)
+        {
+            PlayerReadyItem? requested = null;
+            try
+            {
+                requested = JsonSerializer.Deserialize<PlayerReadyItem>(data ?? string.Empty);
+            }
+            catch (JsonException ex)
+            {
+                ConsoleLog.WriteLine($"Unreadable ready state from player {playerInfo.PlayerName} in room {masterPlayerInfo.RoomCode}: {ex.Message}");
+            }
+
+            using var scope = serviceProvider.CreateScope();
+            var gameContext = scope.ServiceProvider.GetRequiredService<GameContext>();
+            var gameSession = gameContext.GameSessions.AsNoTracking().FirstOrDefault(x => x.RoomCode == masterPlayerInfo.RoomCode);
+            var roundIsOn = gameSession?.GameSessionStatusCode == GameSessionStatus.InProgress;
+
+            var changed = false;
+            lock (seatLock)
+            {
+                if (requested != null && !roundIsOn && playerInfo.PlayerId != masterPlayerId && playerInfo.IsReady != requested.IsReady)
+                {
+                    playerInfo.IsReady = requested.IsReady;
+                    changed = true;
+                }
+            }
+
+            if (changed)
+            {
+                ConsoleLog.WriteLine($"Player {playerInfo.PlayerName} is {(playerInfo.IsReady ? "ready" : "not ready")} in room {masterPlayerInfo.RoomCode}.");
+                await SendOutPlayerReadyAsync(playerInfo, token);
+            }
+            else
+                await SendDataToUserAsync(SocketDataType.PlayerReady, new PlayerReadyItem { PlayerId = playerInfo.PlayerId, IsReady = playerInfo.IsReady }, socket, token);
+        }
+
+        //The host takes the room from the results back to the lobby, and everyone with them. Ready states are kept:
+        //"ready for another" on the results still means ready in the lobby. Ignored from anyone else, during a round,
+        //and when the room is already in the lobby. A player who rejoins afterwards is sent to the lobby too.
+        private async Task BackToLobbyRequestedAsync(PlayerResultInfo playerInfo, CancellationToken token)
+        {
+            int masterId;
+            lock (seatLock)
+                masterId = masterPlayerId;
+            if (playerInfo.PlayerId != masterId)
+                return;
+
+            using var scope = serviceProvider.CreateScope();
+            var gameContext = scope.ServiceProvider.GetRequiredService<GameContext>();
+            var gameSession = gameContext.GameSessions.FirstOrDefault(x => x.RoomCode == masterPlayerInfo.RoomCode);
+            if (gameSession == null || gameSession.GameSessionStatusCode != GameSessionStatus.Completed)
+                return;
+
+            gameSession.GameSessionStatusCode = GameSessionStatus.WaitingForPlayers;
+            await gameContext.SaveChangesAsync(token);
+            lastEndData = null;
+
+            ConsoleLog.WriteLine($"Room {masterPlayerInfo.RoomCode} went back to the lobby, by player {playerInfo.PlayerName}.");
+            await SendDataToUsersAsync(SocketDataType.BackToLobby, string.Empty, token);
+        }
 
         private async Task PickedColorAsync(string? data, PlayerResultInfo playerInfo, CancellationToken token)
         {
@@ -1022,6 +1116,7 @@ namespace WordSearchBattleAPI.Managers
             try
             {
                 ClearPlayerWordCounts();
+                ClearReadyStates();
                 lastEndData = null;
                 lock (foundWordsLock)
                     foundWords.Clear();
@@ -1107,6 +1202,14 @@ namespace WordSearchBattleAPI.Managers
         {
             foreach (var player in Players)
                 player.WordsCorrect = 0;
+        }
+
+        //A new round is on: nobody is ready for the next one yet. The Start message's player list tells the players.
+        private void ClearReadyStates()
+        {
+            lock (seatLock)
+                foreach (var player in Players)
+                    player.IsReady = false;
         }
 
         public int GetPlayerCount()

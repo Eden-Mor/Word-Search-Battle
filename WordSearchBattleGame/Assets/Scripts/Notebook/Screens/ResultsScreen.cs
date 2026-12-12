@@ -54,6 +54,9 @@ public class ResultsScreen : MonoBehaviour
     private RectTransform _notes;
     private TextMeshProUGUI _notesText;
     private NbButton _newPage;
+    private NbButton _backToLobby;
+    //Under the buttons: how many are ready (for the host), or who the others wait for.
+    private TextMeshProUGUI _nextNote;
 
     public static ResultsScreen Create(Transform parent, GameClient client, GameDataObject data)
     {
@@ -114,7 +117,7 @@ public class ResultsScreen : MonoBehaviour
 
     private void BuildRight(RectTransform page)
     {
-        const float notesHeight = 196f, top = (NbUI.PageHeight - (notesHeight + 28f + 68f + 16f + 52f)) / 2f;
+        const float notesHeight = 196f, noteHeight = 30f, top = (NbUI.PageHeight - (notesHeight + 28f + 68f + 16f + 52f + 12f + noteHeight)) / 2f;
 
         _notes = NbUI.Sticky(page, "RoundNotes", Tok.Sticky, 1.5f).Place(Right, top, RightWidth, notesHeight);
         NbUI.Text(_notes, "Round notes", NbFont.HandBold, 28f, NbUI.OnMarker, TextAlignmentOptions.TopLeft, "Heading")
@@ -132,37 +135,70 @@ public class ResultsScreen : MonoBehaviour
 
         y += 68f + 16f;
         var half = (RightWidth - 12f) / 2f;
-        NbUI.Button(page, "Back to lobby", NbButtonStyle.Secondary, 20f, radius: 12f, shadow: Vector2.zero)
-            .OnClick(BackToLobby)
-            .Rect.Place(Right, y, half, 52f);
+        _backToLobby = NbUI.Button(page, "Back to lobby", NbButtonStyle.Secondary, 20f, radius: 12f, shadow: Vector2.zero)
+            .OnClick(BackToLobby);
+        _backToLobby.Rect.Place(Right, y, half, 52f);
         NbUI.Button(page, "Leave", NbButtonStyle.Secondary, 20f, radius: 12f, shadow: Vector2.zero)
             .OnClick(() => _client.Disconnect())
             .Rect.Place(Right + half + 12f, y, half, 52f);
+
+        y += 52f + 12f;
+        _nextNote = NbUI.Text(page, "", NbFont.Hand, 20f, Tok.Muted, TextAlignmentOptions.Center, "NextNote")
+            .ShrinkToFit(14f).Ellipsis();
+        _nextNote.rectTransform.Place(Right, y, RightWidth, noteHeight);
     }
 
     private void OnEnable()
         => RefreshNewPage();
 
-    //Only the host starts the next round; the others wait for them.
+    //Only the host starts the next round, and sees how many are ready for it. The others say they are ready for
+    //another, and are told who they are waiting for.
     private void RefreshNewPage()
     {
         if (_newPage == null)
             return;
 
-        var canStart = _data.CanStart(_client.PlayerDetails.PlayerId);
-        _newPage.Interactable = canStart;
-        _newPage.Label.text = canStart ? "New page, same friends" : "Waiting for the host…";
+        var selfId = _client.PlayerDetails.PlayerId;
+        if (_data.CanStart(selfId))
+        {
+            var (ready, others) = _data.ReadyCount();
+            _newPage.Label.text = "New page, same friends";
+            _backToLobby.Label.text = "Back to lobby";
+            _nextNote.text = others == 0 ? string.Empty
+                           : ready == others ? "Everyone's ready for another."
+                           : $"{ready} of {others} ready for another.";
+        }
+        else
+        {
+            _newPage.Label.text = _data.IsPlayerReady(selfId) ? "Ready! (tap to undo)" : "I'm ready for another";
+            _backToLobby.Label.text = "Wait in the lobby";
+            _nextNote.text = $"Waiting for {_data.HostName() ?? "the host"} to start.";
+        }
     }
 
     private void NewPage()
     {
+        //Anyone but the host says they are ready (or no longer). It shows once the server sends it back.
+        var selfId = _client.PlayerDetails.PlayerId;
+        if (!_data.CanStart(selfId))
+        {
+            _client.SendReady(!_data.IsPlayerReady(selfId));
+            return;
+        }
+
         //With the room settings the host chose in the lobby.
         _data.RequestedTheme = _data.HasRoomSettings ? _data.RoomSettings.Theme : string.Empty;
         _client.SendGameStart();
     }
 
+    //The host takes everyone back to the lobby: the server sends them all there (an older server does not, and the
+    //host goes alone). Anyone else goes alone, to change their marker or say they are ready; the host's next round
+    //still brings them in.
     private void BackToLobby()
     {
+        if (_data.CanStart(_client.PlayerDetails.PlayerId))
+            _client.SendBackToLobby();
+
         Hide();
         CanvasStateController.DisplayRoomSetup();
     }

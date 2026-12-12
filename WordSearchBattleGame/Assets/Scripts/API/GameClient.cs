@@ -46,6 +46,9 @@ namespace WordSearchBattleShared.API
         public Action<GameEndingItem> OnGameEnding;
         public Action<EndData> OnGameComplete;
         public Action<RoomSettingsItem> OnRoomSettings;
+        public Action<PlayerReadyItem> OnPlayerReady;
+        //The host took the room back to the lobby (or we rejoined a room that is in the lobby).
+        public Action OnBackToLobby;
         public PlayerInfo PlayerDetails = new();
 
         [SerializeField]
@@ -491,6 +494,23 @@ namespace WordSearchBattleShared.API
             SendGameData(JsonUtility.ToJson(sessionData));
         }
 
+        //Says whether we are ready for the next round (players who are not the host). Nothing changes here until the
+        //server sends our ready state back.
+        public void SendReady(bool isReady)
+        {
+            SessionData sessionData = new()
+            {
+                DataType = SocketDataType.PlayerReady,
+                Data = JsonUtility.ToJson(new PlayerReadyItem { PlayerId = PlayerDetails.PlayerId, IsReady = isReady })
+            };
+
+            SendGameData(JsonUtility.ToJson(sessionData));
+        }
+
+        //Takes everyone from the results back to the lobby (the host only; the server ignores anyone else).
+        public void SendBackToLobby()
+            => SendGameData(JsonUtility.ToJson(new SessionData { DataType = SocketDataType.BackToLobby, Data = string.Empty }));
+
         private void HandleSocketReceivedMessage(SessionData message)
         {
             switch (message.DataType)
@@ -549,6 +569,14 @@ namespace WordSearchBattleShared.API
 
                 case SocketDataType.RoomSettings:
                     OnRoomSettings?.Invoke(JsonUtility.FromJson<RoomSettingsItem>(message.Data));
+                    break;
+
+                case SocketDataType.PlayerReady:
+                    OnPlayerReady?.Invoke(JsonUtility.FromJson<PlayerReadyItem>(message.Data));
+                    break;
+
+                case SocketDataType.BackToLobby:
+                    OnBackToLobby?.Invoke();
                     break;
             }
         }
