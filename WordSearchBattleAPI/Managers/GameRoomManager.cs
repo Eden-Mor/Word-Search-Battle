@@ -49,12 +49,18 @@ namespace WordSearchBattleAPI.Managers
         private SemaphoreSlim joinSemaphor = new(1, 1);
         private CancellationTokenSource gameFinishedCancellationTokenSource = new();
         private bool gameEnding = false;
-        private const int GameEndingSeconds = 3;
+        //How long a round takes to end, which the players see counted down. After the last word it is long enough to see
+        //the word land and who found it before the 3-2-1 (clients count down the last 3 seconds over the board).
+        //When time is up there is no last word to see, and words found meanwhile still count, so it stays short.
+        private const int LastWordEndingSeconds = 5;
+        private const int TimeUpEndingSeconds = 3;
         private int playerIdCounter = 0;
 
         //The player who may change the room settings and start rounds: the room's creator, then whoever it is handed to.
         //Changed under seatLock. -1 until the first seat is made.
         private int masterPlayerId = -1;
+        //When play begins in the round being dealt: words found before it are ignored. See RoundClock.
+        private DateTime? roundStartsAtUtc;
         //When the round being played runs out of time; null when it has no time limit or no round is on.
         private DateTime? roundEndsAtUtc;
 
@@ -151,6 +157,8 @@ namespace WordSearchBattleAPI.Managers
         {
             bool roomIsEmpty;
             bool masterChanged = false;
+            //The new host, when they had said they were ready: the host has no ready mark.
+            PlayerInfo? newMasterNoLongerReady = null;
 
             lock (seatLock)
             {
@@ -168,6 +176,13 @@ namespace WordSearchBattleAPI.Managers
                 {
                     masterPlayerId = seats.Values.OrderBy(x => !x.IsConnected).ThenBy(x => x.Info.PlayerId).First().Info.PlayerId;
                     masterChanged = true;
+
+                    var newMaster = seats[masterPlayerId].Info;
+                    if (newMaster.IsReady)
+                    {
+                        newMaster.IsReady = false;
+                        newMasterNoLongerReady = newMaster;
+                    }
                 }
             }
 
@@ -182,15 +197,17 @@ namespace WordSearchBattleAPI.Managers
                 ConsoleLog.WriteLine($"Player {masterPlayerId} is now the host of room {masterPlayerInfo.RoomCode}.");
 
             _ = RemovePlayerGameSessionAsync(seat.Info);
-            _ = SendOutPlayerLeftAndSettingsAsync(seat.Info);
+            _ = SendOutPlayerLeftAndSettingsAsync(seat.Info, newMasterNoLongerReady);
             return true;
         }
 
         //The settings go out after the player left, so a new host and the smaller seat count reach everyone.
-        private async Task SendOutPlayerLeftAndSettingsAsync(PlayerInfo player)
+        private async Task SendOutPlayerLeftAndSettingsAsync(PlayerInfo player, PlayerInfo? noLongerReady)
         {
             await SendOutPlayerLeftAsync(player, CancellationToken.None);
             await SendOutRoomSettingsAsync(CancellationToken.None);
+            if (noLongerReady != null)
+                await SendOutPlayerReadyAsync(noLongerReady, CancellationToken.None);
         }
 
         private static void StopGraceTimer(PlayerSeat seat)
@@ -285,6 +302,7 @@ namespace WordSearchBattleAPI.Managers
             await SendPlayerListAsync(socket, token);
             //To everyone: the joiner needs the settings, and the others the new lowest player limit.
             await SendOutRoomSettingsAsync(token);
+            await DealInDuringCountdownAsync(seat, socket, token);
             await ReadStreamRecursivelyAsync(socket, info, token);
         }
 
@@ -296,6 +314,7 @@ namespace WordSearchBattleAPI.Managers
 
             PlayerSeat? seat;
             WebSocket? oldSocket = null;
+            bool wasReady = false;
 
             lock (seatLock)
             {
@@ -308,6 +327,10 @@ namespace WordSearchBattleAPI.Managers
                     seat.Socket = socket;
                     seat.Info.Disconnected = false;
                     StopGraceTimer(seat);
+
+                    //Coming back, the player says again when they are ready.
+                    wasReady = seat.Info.IsReady;
+                    seat.Info.IsReady = false;
                 }
             }
 
@@ -329,6 +352,8 @@ namespace WordSearchBattleAPI.Managers
             await SendRoomSettingsAsync(socket, token);
             await SendGameStateAsync(socket, token);
             await SendOutPlayerConnectionAsync(seat.Info, token);
+            if (wasReady)
+                await SendOutPlayerReadyAsync(seat.Info, token);
             await ReadStreamRecursivelyAsync(socket, seat.Info, token);
         }
 
@@ -550,6 +575,12 @@ namespace WordSearchBattleAPI.Managers
                 case SocketDataType.RoomSettings:
                     await RoomSettingsChangeAsync(result.Data, playerInfo, socket, token);
                     break;
+                case SocketDataType.PlayerReady:
+                    await PlayerReadyRequestedAsync(result.Data, playerInfo, socket, token);
+                    break;
+                case SocketDataType.BackToLobby:
+                    await BackToLobbyRequestedAsync(playerInfo, token);
+                    break;
             }
         }
 
@@ -561,7 +592,10 @@ namespace WordSearchBattleAPI.Managers
 
         //Tell players the last word was found (or time is up) and the game ends in a few seconds.
         private async Task SendOutGameEndingAsync(CancellationToken token, bool timeUp = false)
-            => await SendDataToUsersAsync(SocketDataType.Ending, new GameEndingItem { SecondsRemaining = GameEndingSeconds, TimeUp = timeUp }, token);
+            => await SendDataToUsersAsync(SocketDataType.Ending, new GameEndingItem { SecondsRemaining = EndingSeconds(timeUp), TimeUp = timeUp }, token);
+
+        private static int EndingSeconds(bool timeUp)
+            => timeUp ? TimeUpEndingSeconds : LastWordEndingSeconds;
 
         private async Task SendOutWordCompletedAsync(WordItem data, CancellationToken token)
             => await SendDataToUsersAsync(SocketDataType.WordCompleted, data, token);
@@ -611,22 +645,41 @@ namespace WordSearchBattleAPI.Managers
                     PlayerList = Players.Select(x => (PlayerInfo)x).ToList(),
                     FoundWords = wordsFound,
                     Theme = roundTheme,
-                    SecondsRemaining = GetSecondsRemaining(),
+                    SecondsRemaining = RoundClock.SecondsRemaining(roundStartsAtUtc, roundEndsAtUtc, DateTime.UtcNow),
+                    StartsInMilliseconds = RoundClock.StartsInMilliseconds(roundStartsAtUtc, DateTime.UtcNow),
                 }, socket, token);
             }
             else if (gameSession.GameSessionStatusCode == GameSessionStatus.Completed && lastEndData != null)
                 await SendDataToUserAsync(SocketDataType.End, lastEndData, socket, token);
+            //The host took the room back to the lobby while this player was away (or no round was played yet).
+            else if (gameSession.GameSessionStatusCode == GameSessionStatus.WaitingForPlayers)
+                await SendDataToUserAsync(SocketDataType.BackToLobby, string.Empty, socket, token);
         }
 
-        //Seconds left in the round being played, or 0 when it has no time limit. At least 1 while a limit is running,
-        //since 0 means no limit to the client.
-        private int GetSecondsRemaining()
+        //A player who joins during the start countdown has missed nothing, so they play the round: they get a marker
+        //(and everyone hears which) and the board with the count that is left.
+        private async Task DealInDuringCountdownAsync(PlayerSeat seat, WebSocket socket, CancellationToken token)
         {
-            var endsAt = roundEndsAtUtc;
-            if (endsAt == null)
-                return 0;
+            if (RoundClock.StartsInMilliseconds(roundStartsAtUtc, DateTime.UtcNow) <= 0)
+                return;
 
-            return Math.Max(1, (int)Math.Ceiling((endsAt.Value - DateTime.UtcNow).TotalSeconds));
+            if (seat.Info.ColorEnum == KnownColor.Transparent)
+            {
+                await pickColorSemaphor.WaitAsync(token);
+                try
+                {
+                    AssignRandomPlayerColor(seat.Info);
+                }
+                finally
+                {
+                    pickColorSemaphor.Release();
+                }
+
+                await SendOutColorChangedAsync(new ColorPickerItem { OldColor = KnownColor.Transparent, NewColor = seat.Info.ColorEnum, PlayerId = seat.Info.PlayerId }, token);
+            }
+
+            ConsoleLog.WriteLine($"Player {seat.Info.PlayerName} joined room {masterPlayerInfo.RoomCode} during the start countdown and plays this round.");
+            await SendGameStateAsync(socket, token);
         }
 
         //The room settings as they are now, who the host is and the allowed ranges.
@@ -733,6 +786,73 @@ namespace WordSearchBattleAPI.Managers
         private async Task SendOutPlayerLeftAsync(PlayerInfo data, CancellationToken token)
             => await SendDataToUsersAsync(SocketDataType.PlayerLeft, data, token);
 
+        private async Task SendOutPlayerReadyAsync(PlayerInfo player, CancellationToken token)
+            => await SendDataToUsersAsync(SocketDataType.PlayerReady, new PlayerReadyItem { PlayerId = player.PlayerId, IsReady = player.IsReady }, token);
+
+        //A player who is not the host says whether they are ready for the next round, in the lobby or on the results.
+        //A request that is not taken (from the host, during a round, or unreadable) gets the player's ready state back,
+        //to them only, so their button shows what the server has. Never an error: that would disconnect them.
+        private async Task PlayerReadyRequestedAsync(string? data, PlayerResultInfo playerInfo, WebSocket socket, CancellationToken token)
+        {
+            PlayerReadyItem? requested = null;
+            try
+            {
+                requested = JsonSerializer.Deserialize<PlayerReadyItem>(data ?? string.Empty);
+            }
+            catch (JsonException ex)
+            {
+                ConsoleLog.WriteLine($"Unreadable ready state from player {playerInfo.PlayerName} in room {masterPlayerInfo.RoomCode}: {ex.Message}");
+            }
+
+            using var scope = serviceProvider.CreateScope();
+            var gameContext = scope.ServiceProvider.GetRequiredService<GameContext>();
+            var gameSession = gameContext.GameSessions.AsNoTracking().FirstOrDefault(x => x.RoomCode == masterPlayerInfo.RoomCode);
+            var roundIsOn = gameSession?.GameSessionStatusCode == GameSessionStatus.InProgress;
+
+            var changed = false;
+            lock (seatLock)
+            {
+                if (requested != null && !roundIsOn && playerInfo.PlayerId != masterPlayerId && playerInfo.IsReady != requested.IsReady)
+                {
+                    playerInfo.IsReady = requested.IsReady;
+                    changed = true;
+                }
+            }
+
+            if (changed)
+            {
+                ConsoleLog.WriteLine($"Player {playerInfo.PlayerName} is {(playerInfo.IsReady ? "ready" : "not ready")} in room {masterPlayerInfo.RoomCode}.");
+                await SendOutPlayerReadyAsync(playerInfo, token);
+            }
+            else
+                await SendDataToUserAsync(SocketDataType.PlayerReady, new PlayerReadyItem { PlayerId = playerInfo.PlayerId, IsReady = playerInfo.IsReady }, socket, token);
+        }
+
+        //The host takes the room from the results back to the lobby, and everyone with them. Ready states are kept:
+        //"ready for another" on the results still means ready in the lobby. Ignored from anyone else, during a round,
+        //and when the room is already in the lobby. A player who rejoins afterwards is sent to the lobby too.
+        private async Task BackToLobbyRequestedAsync(PlayerResultInfo playerInfo, CancellationToken token)
+        {
+            int masterId;
+            lock (seatLock)
+                masterId = masterPlayerId;
+            if (playerInfo.PlayerId != masterId)
+                return;
+
+            using var scope = serviceProvider.CreateScope();
+            var gameContext = scope.ServiceProvider.GetRequiredService<GameContext>();
+            var gameSession = gameContext.GameSessions.FirstOrDefault(x => x.RoomCode == masterPlayerInfo.RoomCode);
+            if (gameSession == null || gameSession.GameSessionStatusCode != GameSessionStatus.Completed)
+                return;
+
+            gameSession.GameSessionStatusCode = GameSessionStatus.WaitingForPlayers;
+            await gameContext.SaveChangesAsync(token);
+            lastEndData = null;
+
+            ConsoleLog.WriteLine($"Room {masterPlayerInfo.RoomCode} went back to the lobby, by player {playerInfo.PlayerName}.");
+            await SendDataToUsersAsync(SocketDataType.BackToLobby, string.Empty, token);
+        }
+
         private async Task PickedColorAsync(string? data, PlayerResultInfo playerInfo, CancellationToken token)
         {
             await pickColorSemaphor.WaitAsync(token);
@@ -777,6 +897,13 @@ namespace WordSearchBattleAPI.Managers
                 if (gameSession == null || gameSession.GameSessionStatusCode != GameSessionStatus.InProgress || gameSession.WordList?.Contains(wordItem.Word ?? string.Empty) != true)
                     return;
 
+                //Still counting down to the start: nobody gets a head start (older clients show the board at once).
+                if (!RoundClock.HasBegun(roundStartsAtUtc, DateTime.UtcNow))
+                {
+                    ConsoleLog.WriteLine($"Word '{wordItem.Word}' from {playerInfo.PlayerName} was ignored: room {masterPlayerInfo.RoomCode} has not begun yet.");
+                    return;
+                }
+
                 var wordLocationWasFound = gameContext.WordList.Any(x => x.GameSessionId == gameSession.GameSessionId &&
                                                                          x.StartX == wordItem.StartX &&
                                                                          x.StartY == wordItem.StartY &&
@@ -816,13 +943,13 @@ namespace WordSearchBattleAPI.Managers
                                             .Distinct()
                                             .Count();
 
-                //Count down three seconds to allow players to select any dupes if any.
+                //Count down a few seconds, so players see the last word and can select any dupes if any.
                 //Only once: a dupe found during the countdown must not restart it.
                 if (!gameEnding && gameSession.WordList?.Count == distinctWordCount)
                 {
                     gameEnding = true;
                     await SendOutGameEndingAsync(token);
-                    _ = WaitAndCallbackAsync(GameEndingSeconds * 1000, GameFinishedAsync, gameFinishedCancellationTokenSource.Token);
+                    _ = WaitAndCallbackAsync(EndingSeconds(timeUp: false) * 1000, GameFinishedAsync, gameFinishedCancellationTokenSource.Token);
                 }
             }
             finally
@@ -866,7 +993,7 @@ namespace WordSearchBattleAPI.Managers
 
             ConsoleLog.WriteLine($"Time is up in room {masterPlayerInfo.RoomCode}.");
             await SendOutGameEndingAsync(token, timeUp: true);
-            await WaitAndCallbackAsync(GameEndingSeconds * 1000, GameFinishedAsync, token);
+            await WaitAndCallbackAsync(EndingSeconds(timeUp: true) * 1000, GameFinishedAsync, token);
         }
 
         private async Task GameFinishedAsync(CancellationToken token)
@@ -881,6 +1008,7 @@ namespace WordSearchBattleAPI.Managers
                 return;
 
             gameSession.GameSessionStatusCode = GameSessionStatus.Completed;
+            roundStartsAtUtc = null;
             roundEndsAtUtc = null;
             await gameContext.SaveChangesAsync(token);
 
@@ -959,26 +1087,27 @@ namespace WordSearchBattleAPI.Managers
         //markers) does it fall back to any colour.
         private void AssignRandomPlayerColors()
         {
-            var playersWithNoColor = Players.Where(x => x.ColorEnum == KnownColor.Transparent).ToList();
+            foreach (var player in Players.Where(x => x.ColorEnum == KnownColor.Transparent).ToList())
+                AssignRandomPlayerColor(player);
+        }
 
-            foreach (var player in playersWithNoColor)
+        private void AssignRandomPlayerColor(PlayerResultInfo player)
+        {
+            var freeMarkers = MarkerColors.All.Where(color => !Players.Any(x => x.ColorEnum == color)).ToList();
+            if (freeMarkers.Count > 0)
             {
-                var freeMarkers = MarkerColors.All.Where(color => !Players.Any(x => x.ColorEnum == color)).ToList();
-                if (freeMarkers.Count > 0)
-                {
-                    player.ColorEnum = freeMarkers[Random.Shared.Next(freeMarkers.Count)];
+                player.ColorEnum = freeMarkers[Random.Shared.Next(freeMarkers.Count)];
+                return;
+            }
+
+            while (true)
+            {
+                var randomColor = Random.Shared.Next((int)KnownColor.AliceBlue, (int)KnownColor.RebeccaPurple);
+                if (Players.Any(x => x.ColorEnum != KnownColor.Transparent && (int)x.ColorEnum == randomColor))
                     continue;
-                }
 
-                while (true)
-                {
-                    var randomColor = Random.Shared.Next((int)KnownColor.AliceBlue, (int)KnownColor.RebeccaPurple);
-                    if (Players.Any(x => x.ColorEnum != KnownColor.Transparent && (int)x.ColorEnum == randomColor))
-                        continue;
-
-                    player.ColorEnum = (KnownColor)randomColor;
-                    break;
-                }
+                player.ColorEnum = (KnownColor)randomColor;
+                break;
             }
         }
 
@@ -988,6 +1117,7 @@ namespace WordSearchBattleAPI.Managers
             try
             {
                 ClearPlayerWordCounts();
+                ClearReadyStates();
                 lastEndData = null;
                 lock (foundWordsLock)
                     foundWords.Clear();
@@ -1024,18 +1154,25 @@ namespace WordSearchBattleAPI.Managers
                     SecondsRemaining = timeLimitSeconds,
                 };
 
+                //Play begins after the start countdown, and the time limit counts from then. Set before the round
+                //is saved as in progress, so no word is taken for it before play begins.
+                var (startsAt, endsAt) = RoundClock.Schedule(DateTime.UtcNow, timeLimitSeconds);
+                roundStartsAtUtc = startsAt;
+                roundEndsAtUtc = endsAt;
+
                 gameSession.GameSessionStatusCode = GameSessionStatus.InProgress;
 
                 await gameContext.SaveChangesAsync(token);
 
                 //The restart already cancelled the last round's timer with its token.
-                roundEndsAtUtc = timeLimitSeconds > 0 ? DateTime.UtcNow.AddSeconds(timeLimitSeconds) : null;
-                if (timeLimitSeconds > 0)
-                    _ = WaitAndCallbackAsync(timeLimitSeconds * 1000, TimeUpAsync, gameFinishedCancellationTokenSource.Token);
+                if (endsAt != null)
+                    _ = WaitAndCallbackAsync((int)Math.Max(0, (endsAt.Value - DateTime.UtcNow).TotalMilliseconds), TimeUpAsync, gameFinishedCancellationTokenSource.Token);
 
+                //What is left of the countdown once saving is done, so no client unlocks the board before play begins.
+                gameData.StartsInMilliseconds = RoundClock.StartsInMilliseconds(startsAt, DateTime.UtcNow);
                 await SendDataToUsersAsync(SocketDataType.Start, gameData, token);
 
-                ConsoleLog.WriteLine($"Game session {masterPlayerInfo.RoomCode} started for all players: {theme}, {wordCount} words of up to {maxWordLength} letters{(timeLimitSeconds > 0 ? $", {timeLimitSeconds}s" : string.Empty)}.");
+                ConsoleLog.WriteLine($"Game session {masterPlayerInfo.RoomCode} started for all players: {theme}, {wordCount} words of up to {maxWordLength} letters{(timeLimitSeconds > 0 ? $", {timeLimitSeconds}s" : string.Empty)}, play begins in {RoundClock.StartCountdownSeconds}s.");
             }
             catch (Exception ex)
             {
@@ -1066,6 +1203,14 @@ namespace WordSearchBattleAPI.Managers
         {
             foreach (var player in Players)
                 player.WordsCorrect = 0;
+        }
+
+        //A new round is on: nobody is ready for the next one yet. The Start message's player list tells the players.
+        private void ClearReadyStates()
+        {
+            lock (seatLock)
+                foreach (var player in Players)
+                    player.IsReady = false;
         }
 
         public int GetPlayerCount()

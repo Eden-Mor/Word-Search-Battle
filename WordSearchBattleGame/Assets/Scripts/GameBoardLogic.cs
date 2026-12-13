@@ -61,6 +61,16 @@ public class GameBoardLogic
         _gameClient.OnGameEnding = item => { if (IsShowingBoard()) _gameView.GameEnding(item.SecondsRemaining, item.TimeUp); };
         _gameClient.OnRoomSettings = _gameDataObject.SetRoomSettings;
         _gameClient.OnGameComplete = result => { if (IsShowingBoard()) GameComplete(result); };
+        _gameClient.OnPlayerReady = item => _gameDataObject.SetPlayerReady(item.PlayerId, item.IsReady);
+        _gameClient.OnBackToLobby = BackToLobby;
+    }
+
+    //The host took everyone from the results back to the lobby. The server sends it only when no round is on.
+    private void BackToLobby()
+    {
+        if (ResultsScreen.Instance != null)
+            ResultsScreen.Instance.Hide();
+        CanvasStateController.DisplayRoomSetup();
     }
 
     //A player who joins while a round is on has no board until the next round starts,
@@ -84,13 +94,19 @@ public class GameBoardLogic
     {
         //The finder may have left since (words redrawn after a rejoin).
         var player = _gameDataObject._playerList.FirstOrDefault(x => x.PlayerId == item.PlayerId);
-        _gameDataObject.AddFoundWord(new FoundWord
+        var isNew = _gameDataObject.AddFoundWord(new FoundWord
         {
             Word = item.Word,
+            StartX = item.StartX,
+            StartY = item.StartY,
+            Direction = item.Direction,
             PlayerId = item.PlayerId,
             PlayerName = player.PlayerName ?? string.Empty,
             Color = item.Color,
         });
+        //Already on the board (a repeat from the server).
+        if (!isNew)
+            return;
 
         if (playSound)
             SoundCues.PlayWordFound(item.PlayerId == _gameClient.PlayerDetails.PlayerId);
@@ -128,7 +144,8 @@ public class GameBoardLogic
 
     private void CheckWordResult(WordItem value)
     {
-        if (!_gameDataObject._wordList.Contains(value.Word))
+        //The board is locked until the start countdown ends; the server would ignore the word anyway.
+        if (_gameDataObject.IsCountingIn || !_gameDataObject._wordList.Contains(value.Word))
             return;
 
         value.PlayerId = _gameClient.PlayerDetails.PlayerId;
@@ -160,7 +177,8 @@ public class GameBoardLogic
         _gameDataObject.StartRound(gameStartInfo.WordList,
                                    GridArrayHelper.ConvertToCharArray(gameStartInfo.LetterGrid, '|'),
                                    theme,
-                                   gameStartInfo.SecondsRemaining);
+                                   gameStartInfo.SecondsRemaining,
+                                   gameStartInfo.StartsInMilliseconds);
 
         _gameView.StartGame();
         SetupGame();

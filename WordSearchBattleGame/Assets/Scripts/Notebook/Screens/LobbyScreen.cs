@@ -13,7 +13,7 @@ using Color = UnityEngine.Color;
 //The lobby (board NotebookLobby), in the Room Setup canvas state: the room code, the room settings (theme, word count,
 //player limit, longest word, time limit, listed or not), who is in the room, and the six markers. The settings are
 //the server's: only the host can change them, and a change shows once the server sends it back. Only the host starts
-//the round.
+//the round; the others say "I'm ready!", which everyone sees next to their name.
 public class LobbyScreen : MonoBehaviour
 {
     //Seats shown before the server says how many the room has.
@@ -121,8 +121,9 @@ public class LobbyScreen : MonoBehaviour
 
     private void Update()
     {
-        //The start button rests a moment after a click, so a double click does not start two rounds.
-        var ready = IsHost && Time.unscaledTime >= _readyAgainAt;
+        //The button rests a moment after a click, so a double click does not start two rounds (or undo "I'm ready!").
+        //The host's starts the round; everyone else's says they are ready.
+        var ready = Time.unscaledTime >= _readyAgainAt;
         if (_ready.Interactable != ready)
             _ready.Interactable = ready;
     }
@@ -478,7 +479,10 @@ public class LobbyScreen : MonoBehaviour
                 tags.Add("host");
             row.Name.text = tags.Count == 0 ? player.PlayerName : $"{player.PlayerName} ({string.Join(", ", tags)})";
             row.Name.GetComponent<ThemedGraphic>().Token = player.Disconnected ? Tok.Faint : Tok.Ink;
-            row.Status.text = player.Disconnected ? "away…" : string.Empty;
+            //The host starts the round, so they have no ready mark.
+            var ready = player.IsReady && player.PlayerId != hostId;
+            row.Status.text = player.Disconnected ? "away…" : ready ? "ready!" : string.Empty;
+            row.Status.GetComponent<ThemedGraphic>().Token = ready && !player.Disconnected ? Tok.Ok : Tok.Muted;
         }
 
         RefreshMarkers(players, selfId);
@@ -537,13 +541,22 @@ public class LobbyScreen : MonoBehaviour
         }
     }
 
-    //The host starts the round for everyone; the others wait for them.
+    //The host starts the round for everyone, whether or not all are ready, and sees how many are. The others say
+    //they are ready, and can take it back.
     private void RefreshReady()
     {
         if (_ready == null)
             return;
 
-        _ready.Label.text = IsHost ? "Start the round" : "Waiting for the host…";
+        if (IsHost)
+        {
+            var (ready, others) = _data.ReadyCount();
+            _ready.Label.text = others == 0 ? "Start the round"
+                              : ready == others ? "Start · all ready!"
+                              : $"Start · {ready} of {others} ready";
+        }
+        else
+            _ready.Label.text = _data.IsPlayerReady(_client.PlayerDetails.PlayerId) ? "Ready! (tap to undo)" : "I'm ready!";
     }
 
     private void PickMarker(KnownColor color)
@@ -558,7 +571,13 @@ public class LobbyScreen : MonoBehaviour
     private void Ready()
     {
         if (!IsHost)
+        {
+            //Shows once the server sends our ready state back.
+            _readyAgainAt = Time.unscaledTime + 0.4f;
+            _ready.Interactable = false;
+            _client.SendReady(!_data.IsPlayerReady(_client.PlayerDetails.PlayerId));
             return;
+        }
 
         _readyAgainAt = Time.unscaledTime + 2f;
         _ready.Interactable = false;

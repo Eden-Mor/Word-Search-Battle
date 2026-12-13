@@ -1,19 +1,28 @@
 ﻿using System;
 using System.Collections.Generic;
 using System.Drawing;
+using System.Linq;
 using UnityEngine;
 using UnityEngine.Events;
+using WordSearchBattleShared.Enums;
 using WordSearchBattleShared.Models;
 
 namespace Assets.Scripts.GameData
 {
-    //A word someone found this round, in the order they were found (as far as this client saw them).
+    //A word someone found this round, in the order they were found (as far as this client saw them). A word that is
+    //in the grid twice can be found twice, by the same player or by two, so a find is a word at a place on the board.
     public struct FoundWord
     {
         public string Word;
+        public int StartX;
+        public int StartY;
+        public DirectionEnum Direction;
         public int PlayerId;
         public string PlayerName;
         public KnownColor Color;
+
+        public bool SamePlace(FoundWord other)
+            => Word == other.Word && StartX == other.StartX && StartY == other.StartY && Direction == other.Direction;
     }
 
     public class GameDataObject : MonoBehaviour
@@ -42,11 +51,19 @@ namespace Assets.Scripts.GameData
         //The round's theme (server name, e.g. FantasyCreatures). Empty if the server did not say.
         public string RoundTheme { get; private set; } = string.Empty;
 
-        //This round's finds, oldest first. Cleared when a round starts.
+        //This round's finds, oldest first: every find, so a word in the grid twice can be here twice. Cleared when a
+        //round starts.
         public List<FoundWord> FoundWords { get; } = new();
+
+        //How many of the round's words have been found at least once.
+        public int FoundWordCount => FoundWords.Select(x => x.Word).Distinct().Count();
 
         //When the round runs out of time (Time.unscaledTime), or -1 when it has no time limit.
         public float RoundEndsAt { get; private set; } = -1f;
+
+        //When play begins (Time.unscaledTime): until then the board is locked under the start countdown.
+        public float RoundStartsAt { get; private set; } = -1f;
+        public bool IsCountingIn => Time.unscaledTime < RoundStartsAt;
 
         //The room settings as the server last sent them. Until they arrive (or from a server without room settings)
         //HasRoomSettings is false, and anyone may start a round.
@@ -120,6 +137,37 @@ namespace Assets.Scripts.GameData
                 return player;
             });
 
+        //A player said whether they are ready for the next round.
+        public void SetPlayerReady(int playerId, bool isReady)
+            => UpdatePlayer(playerId, player =>
+            {
+                player.IsReady = isReady;
+                return player;
+            });
+
+        public bool IsPlayerReady(int playerId)
+            => _playerList.Exists(x => x.PlayerId == playerId && x.IsReady);
+
+        //The players other than the host, and how many of them are ready. A player who is away does not count as ready.
+        //None while the server has not said who the host is (servers without room settings have no ready state either).
+        public (int ready, int others) ReadyCount()
+        {
+            if (!HasRoomSettings)
+                return (0, 0);
+
+            var hostId = HostPlayerId;
+            var others = _playerList.Where(x => x.PlayerId != hostId).ToList();
+            return (others.Count(x => x.IsReady && !x.Disconnected), others.Count);
+        }
+
+        //The host's name, or null when the server has not said who the host is.
+        public string HostName()
+        {
+            var hostId = HostPlayerId;
+            var index = _playerList.FindIndex(x => x.PlayerId == hostId);
+            return index < 0 ? null : _playerList[index].PlayerName;
+        }
+
         private void UpdatePlayer(int playerId, Func<PlayerInfo, PlayerInfo> change)
         {
             var playerIndex = _playerList.FindIndex(x => x.PlayerId == playerId);
@@ -157,25 +205,28 @@ namespace Assets.Scripts.GameData
             RoomSettingsChanged?.Invoke();
         }
 
-        //secondsRemaining: 0 when the round has no time limit.
-        public void StartRound(List<string> wordList, char[,] letterGrid, string theme, int secondsRemaining = 0)
+        //secondsRemaining: seconds of play, from when play begins; 0 when the round has no time limit.
+        //startsInMilliseconds: how long the start countdown has left; 0 when play has begun.
+        public void StartRound(List<string> wordList, char[,] letterGrid, string theme, int secondsRemaining = 0, int startsInMilliseconds = 0)
         {
             _wordList = wordList ?? new();
             _letterGrid = letterGrid;
             RoundTheme = theme ?? string.Empty;
-            RoundEndsAt = secondsRemaining > 0 ? Time.unscaledTime + secondsRemaining : -1f;
+            RoundStartsAt = Time.unscaledTime + Mathf.Max(0, startsInMilliseconds) / 1000f;
+            RoundEndsAt = secondsRemaining > 0 ? RoundStartsAt + secondsRemaining : -1f;
             FoundWords.Clear();
             RoundStarted?.Invoke();
         }
 
-        public void AddFoundWord(FoundWord found)
+        //False when this find was already known: the server may repeat one (e.g. after a rejoin).
+        public bool AddFoundWord(FoundWord found)
         {
-            //A word is found once; the server may repeat it (e.g. after a rejoin).
-            if (FoundWords.Exists(x => x.Word == found.Word))
-                return;
+            if (FoundWords.Exists(x => x.SamePlace(found)))
+                return false;
 
             FoundWords.Add(found);
             WordFound?.Invoke(found);
+            return true;
         }
     }
 }

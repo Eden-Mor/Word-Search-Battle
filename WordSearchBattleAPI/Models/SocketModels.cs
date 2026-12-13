@@ -68,8 +68,11 @@ namespace WordSearchBattleAPI.Models
         public List<WordItem> FoundWords { get; set; } = [];
         //The round's theme, as in DataWords.xml (e.g. FantasyCreatures), for the players' headers.
         public string? Theme { get; set; }
-        //Seconds left in the round, or 0 when the round has no time limit.
+        //Seconds of play left in the round, counted from when play begins, or 0 when the round has no time limit.
         public int SecondsRemaining { get; set; }
+        //How long until play begins: the board stays locked under a 3-2-1 until then. 0 once play has begun.
+        //Older clients ignore it and show the board at once; the server ignores their finds until play begins.
+        public int StartsInMilliseconds { get; set; }
     }
 
     public class GameEndingItem
@@ -119,6 +122,9 @@ namespace WordSearchBattleAPI.Models
         public string RoomCode { get; set; } = string.Empty;
         //True while the player's socket is gone but their seat is kept for them to rejoin.
         public bool Disconnected { get; set; }
+        //The player said they are ready for the next round. Never set for the host, and cleared when a round starts,
+        //when the player rejoins and when they become the host.
+        public bool IsReady { get; set; }
 
         public override string ToString()
         {
@@ -142,6 +148,14 @@ namespace WordSearchBattleAPI.Models
     {
         public int PlayerId { get; set; }
         public bool Disconnected { get; set; }
+    }
+
+    //Both ways (SocketDataType.PlayerReady): a player who is not the host says whether they are ready (PlayerId is
+    //ignored then); the server tells everyone a player's ready state, or only the sender when it did not take the request.
+    public class PlayerReadyItem
+    {
+        public int PlayerId { get; set; }
+        public bool IsReady { get; set; }
     }
 
     public class PlayerListItem
@@ -194,5 +208,10 @@ namespace WordSearchBattleAPI.Models
         PlayerConnection = 11,
         //Both ways: the host asks for room settings (RoomSettingsItem); the server sends everyone the settings as they now are.
         RoomSettings = 12,
+        //Both ways (PlayerReadyItem): a player says whether they are ready; the server tells everyone.
+        PlayerReady = 13,
+        //Both ways, no data: the host takes the room from the results back to the lobby; the server tells everyone,
+        //and tells a player who rejoins while the room is in the lobby.
+        BackToLobby = 14,
     }
 }

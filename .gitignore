@@ -205,6 +205,9 @@ PublishScripts/
 !**/[Pp]ackages/build/
 # Uncomment if necessary however generally it will be regenerated when needed
 #!**/[Pp]ackages/repositories.config
+# except the Unity project's package list, so package versions are in the repository.
+!WordSearchBattleGame/Packages/manifest.json
+!WordSearchBattleGame/Packages/packages-lock.json
 # NuGet v3's project.json files produces more ignorable files
 *.nuget.props
 *.nuget.targets

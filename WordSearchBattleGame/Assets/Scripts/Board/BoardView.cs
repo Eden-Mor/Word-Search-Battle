@@ -14,11 +14,9 @@ public class BoardView : GameView
     {
     }
 
+    //The battle screen puts up the start countdown (or takes down the last one) itself, when the round's data arrives.
     public override void StartGame()
-    {
-        BattleScreen.Instance?.HideCountdown();
-        ResultsScreen.Instance?.Hide();
-    }
+        => ResultsScreen.Instance?.Hide();
 
     public override void GameEnding(int seconds, bool timeUp)
         => BattleScreen.Instance?.ShowCountdown(seconds, timeUp);
