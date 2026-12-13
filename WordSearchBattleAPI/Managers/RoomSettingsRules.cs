@@ -25,14 +25,57 @@ namespace WordSearchBattleAPI.Managers
         //0 means no time limit.
         public static readonly IReadOnlyList<int> TimeLimitOptions = [0, 120, 180, 300, 600];
 
+        //The longest word any round may have, whatever the host picks (issue #36). The word list's column fits about
+        //this many letters, and the board, which grows to fit its longest word, stays near the size of a 20-word
+        //round. Longer words (a few countries and dinosaurs, up to 28 letters) are never picked.
+        public const int WordLengthCeiling = 18;
+
+        //The letters in each of the theme's words a round may pick (none over WordLengthCeiling), shortest first.
+        public static int[] WordLengthsFor(string theme)
+            => [.. DataHandler.GetWordLengths(theme).Where(x => x <= WordLengthCeiling)];
+
         //The most words a round of this theme can have. For a random theme, the most every theme can give.
         public static int MaxWordCountFor(string theme, IReadOnlyList<string> themes)
         {
             var available = string.IsNullOrEmpty(theme)
-                ? (themes.Count == 0 ? 0 : themes.Min(DataHandler.CountDistinctWords))
-                : DataHandler.CountDistinctWords(theme);
+                ? (themes.Count == 0 ? 0 : themes.Min(x => WordLengthsFor(x).Length))
+                : WordLengthsFor(theme).Length;
 
             return Math.Max(MinWordCount, Math.Min(MaxWordCount, available));
+        }
+
+        //The shortest longest-word cap that still leaves wordCount words, from a theme's word lengths (shortest
+        //first): the length of its wordCount-th shortest word. 0 when the theme has no words.
+        public static int ShortestCapFor(IReadOnlyList<int> sortedLengths, int wordCount)
+            => sortedLengths.Count == 0 ? 0 : sortedLengths[Math.Clamp(wordCount, 1, sortedLengths.Count) - 1];
+
+        //The longest a cap can usefully be: the theme's longest word. A cap there is no cap.
+        public static int LongestCapFor(IReadOnlyList<int> sortedLengths)
+            => sortedLengths.Count == 0 ? 0 : sortedLengths[^1];
+
+        //The range the longest word setting may take for this theme and word count. For a random theme, a cap must
+        //leave enough words in every theme, and is no cap only past every theme's longest word.
+        public static (int Min, int Max) WordLengthRangeFor(string theme, int wordCount, IReadOnlyList<string> themes)
+        {
+            List<int[]> lengths = string.IsNullOrEmpty(theme)
+                ? themes.Select(x => WordLengthsFor(x)).ToList()
+                : [WordLengthsFor(theme)];
+
+            if (lengths.Count == 0)
+                return (0, 0);
+
+            return (lengths.Max(x => ShortestCapFor(x, wordCount)), lengths.Max(x => LongestCapFor(x)));
+        }
+
+        //The longest word setting a request becomes, given its allowed range: raised to the shortest cap that leaves
+        //enough words (the word count wins over the cap), and 0, no cap, when it asks for none or for the longest.
+        public static int ClampMaxWordLength(int requested, int min, int max)
+        {
+            if (requested <= 0)
+                return 0;
+
+            var capped = Math.Max(requested, min);
+            return capped >= max ? 0 : capped;
         }
 
         //The fewest players the room can be limited to: never below the seats taken now, so nobody is turned out.
@@ -54,6 +97,10 @@ namespace WordSearchBattleAPI.Managers
         public static RoomSettingsItem Normalize(RoomSettingsItem requested, GameSession current, int seatCount, IReadOnlyList<string> themes)
         {
             var theme = MatchTheme(requested.Theme, themes) ?? MatchTheme(current.Theme, themes) ?? string.Empty;
+            //Clamped against the theme chosen in the same request, so a theme with fewer words brings the count down.
+            var wordCount = Math.Clamp(requested.WordCount, MinWordCount, MaxWordCountFor(theme, themes));
+            //Clamped against that theme and count, so more words or another theme can raise the cap or lift it.
+            var (minLength, maxLength) = WordLengthRangeFor(theme, wordCount, themes);
             var timeLimit = TimeLimitOptions.Contains(requested.TimeLimitSeconds)
                 ? requested.TimeLimitSeconds
                 : TimeLimitOptions.Contains(current.TimeLimitSeconds) ? current.TimeLimitSeconds : 0;
@@ -61,8 +108,8 @@ namespace WordSearchBattleAPI.Managers
             return new RoomSettingsItem
             {
                 Theme = theme,
-                //Clamped against the theme chosen in the same request, so a theme with fewer words brings the count down.
-                WordCount = Math.Clamp(requested.WordCount, MinWordCount, MaxWordCountFor(theme, themes)),
+                WordCount = wordCount,
+                MaxWordLength = ClampMaxWordLength(requested.MaxWordLength, minLength, maxLength),
                 MaxPlayers = Math.Clamp(requested.MaxPlayers, MinMaxPlayersFor(seatCount), MaxMaxPlayers),
                 IsPublic = requested.IsPublic,
                 TimeLimitSeconds = timeLimit,
@@ -73,11 +120,13 @@ namespace WordSearchBattleAPI.Managers
         public static RoomSettingsItem Describe(GameSession session, int masterPlayerId, int seatCount, IReadOnlyList<string> themes)
         {
             var theme = MatchTheme(session.Theme, themes) ?? string.Empty;
+            var (minLength, maxLength) = WordLengthRangeFor(theme, session.WordCount, themes);
 
             return new RoomSettingsItem
             {
                 WordCount = session.WordCount,
                 Theme = theme,
+                MaxWordLength = session.MaxWordLength,
                 MaxPlayers = session.MaxPlayers,
                 IsPublic = session.IsPublic,
                 TimeLimitSeconds = session.TimeLimitSeconds,
@@ -85,22 +134,31 @@ namespace WordSearchBattleAPI.Managers
                 ThemeOptions = [.. themes],
                 MinWordCount = MinWordCount,
                 MaxWordCount = MaxWordCountFor(theme, themes),
+                MinMaxWordLength = minLength,
+                MaxMaxWordLength = maxLength,
                 MinMaxPlayers = MinMaxPlayersFor(seatCount),
                 MaxMaxPlayers = MaxMaxPlayers,
                 TimeLimitOptions = [.. TimeLimitOptions],
             };
         }
 
-        //The theme and word count a round starts with. Checked again here for rows an older API wrote:
-        //an unknown or empty theme becomes a random one, and the count fits the theme.
-        public static (string Theme, int WordCount) ForRound(GameSession session, IReadOnlyList<string> themes)
+        //The theme, word count and longest word a round starts with. Checked again here for rows an older API wrote:
+        //an unknown or empty theme becomes a random one, the count fits the theme, and the longest word leaves the
+        //count enough words. The longest word is always a length here: no cap becomes WordLengthCeiling.
+        public static (string Theme, int WordCount, int MaxWordLength) ForRound(GameSession session, IReadOnlyList<string> themes)
         {
             var theme = MatchTheme(session.Theme, themes);
             if (string.IsNullOrEmpty(theme))
                 theme = themes[Random.Shared.Next(themes.Count)];
 
+            var lengths = WordLengthsFor(theme);
             var wordCount = session.WordCount <= 0 ? DefaultWordCount : session.WordCount;
-            return (theme, Math.Clamp(wordCount, 1, Math.Max(1, Math.Min(MaxWordCount, DataHandler.CountDistinctWords(theme)))));
+            wordCount = Math.Clamp(wordCount, 1, Math.Max(1, Math.Min(MaxWordCount, lengths.Length)));
+
+            var maxWordLength = session.MaxWordLength <= 0 ? WordLengthCeiling : Math.Min(session.MaxWordLength, WordLengthCeiling);
+            maxWordLength = Math.Max(maxWordLength, ShortestCapFor(lengths, wordCount));
+
+            return (theme, wordCount, maxWordLength);
         }
     }
 }

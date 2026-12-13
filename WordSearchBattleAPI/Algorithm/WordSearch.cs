@@ -44,9 +44,10 @@ namespace WordSearchBattleAPI.Algorithm
         /*==================================*
         *  2. Handle setup words to find    *
         *===================================*/
-        public void HandleSetupWords(string listSelected, int listSize)
+        //maxWordLength: the longest word the round may have (see RoomSettingsRules.ForRound).
+        public void HandleSetupWords(string listSelected, int listSize, int maxWordLength = int.MaxValue)
         {
-            words = DataHandler.HandleListLoad(listSelected, listSize);
+            words = DataHandler.HandleListLoad(listSelected, listSize, maxWordLength);
         }
 
 

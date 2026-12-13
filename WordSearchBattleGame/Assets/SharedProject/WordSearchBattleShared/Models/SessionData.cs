@@ -28,6 +28,8 @@ namespace WordSearchBattleShared.Models
         public int WordCount;
         //A theme from ThemeOptions (e.g. FantasyCreatures), or empty for a random theme each round.
         public string Theme;
+        //The most letters a round's words may have; 0 means no cap. 0 from servers without it.
+        public int MaxWordLength;
         public int MaxPlayers;
         public bool IsPublic;
         //0 means no time limit.
@@ -39,6 +41,10 @@ namespace WordSearchBattleShared.Models
         public int MinWordCount;
         //Already capped at the words the chosen theme has.
         public int MaxWordCount;
+        //The range of MaxWordLength: the shortest cap that leaves WordCount words, and the theme's longest word (a
+        //cap there is no cap). Both 0 from servers without the setting.
+        public int MinMaxWordLength;
+        public int MaxMaxWordLength;
         //Never below the seats taken now.
         public int MinMaxPlayers;
         public int MaxMaxPlayers;

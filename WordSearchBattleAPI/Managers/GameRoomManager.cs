@@ -758,6 +758,7 @@ namespace WordSearchBattleAPI.Managers
                     var settings = RoomSettingsRules.Normalize(requested, gameSession, seatCount, WordSearch.GetThemes());
                     gameSession.WordCount = settings.WordCount;
                     gameSession.Theme = settings.Theme;
+                    gameSession.MaxWordLength = settings.MaxWordLength;
                     gameSession.MaxPlayers = settings.MaxPlayers;
                     gameSession.IsPublic = settings.IsPublic;
                     gameSession.TimeLimitSeconds = settings.TimeLimitSeconds;
@@ -1131,11 +1132,11 @@ namespace WordSearchBattleAPI.Managers
                 AssignRandomPlayerColors();
 
                 //A random theme is picked again each round.
-                var (theme, wordCount) = RoomSettingsRules.ForRound(gameSession, WordSearch.GetThemes());
+                var (theme, wordCount, maxWordLength) = RoomSettingsRules.ForRound(gameSession, WordSearch.GetThemes());
                 var timeLimitSeconds = Math.Max(0, gameSession.TimeLimitSeconds);
 
                 WordSearch wordSearch = new();
-                wordSearch.HandleSetupWords(theme, wordCount);
+                wordSearch.HandleSetupWords(theme, wordCount, maxWordLength);
                 roundTheme = theme;
                 wordSearch.HandleSetupGrid();
 
@@ -1171,7 +1172,7 @@ namespace WordSearchBattleAPI.Managers
                 gameData.StartsInMilliseconds = RoundClock.StartsInMilliseconds(startsAt, DateTime.UtcNow);
                 await SendDataToUsersAsync(SocketDataType.Start, gameData, token);
 
-                ConsoleLog.WriteLine($"Game session {masterPlayerInfo.RoomCode} started for all players: {theme}, {wordCount} words{(timeLimitSeconds > 0 ? $", {timeLimitSeconds}s" : string.Empty)}, play begins in {RoundClock.StartCountdownSeconds}s.");
+                ConsoleLog.WriteLine($"Game session {masterPlayerInfo.RoomCode} started for all players: {theme}, {wordCount} words of up to {maxWordLength} letters{(timeLimitSeconds > 0 ? $", {timeLimitSeconds}s" : string.Empty)}, play begins in {RoundClock.StartCountdownSeconds}s.");
             }
             catch (Exception ex)
             {

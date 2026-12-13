@@ -33,6 +33,8 @@ namespace WordSearchBattleAPI.Models
         public int WordCount { get; set; }
         //A theme from ThemeOptions, or empty for a random theme each round.
         public string Theme { get; set; } = string.Empty;
+        //The most letters a round's words may have. 0 means no cap, which older clients get by not sending it.
+        public int MaxWordLength { get; set; }
         public int MaxPlayers { get; set; }
         public bool IsPublic { get; set; }
         //0 means no time limit.
@@ -44,13 +46,17 @@ namespace WordSearchBattleAPI.Models
         public int MinWordCount { get; set; }
         //Already capped at the number of words the chosen theme has.
         public int MaxWordCount { get; set; }
+        //The range of MaxWordLength: from the shortest cap that still leaves WordCount words to the theme's longest
+        //word (a cap there is no cap, sent as 0). Both 0 when there is nothing to choose.
+        public int MinMaxWordLength { get; set; }
+        public int MaxMaxWordLength { get; set; }
         //Never below the seats taken now.
         public int MinMaxPlayers { get; set; }
         public int MaxMaxPlayers { get; set; }
         public List<int> TimeLimitOptions { get; set; } = [];
 
         public override string ToString()
-            => $"Words: {WordCount}, Theme: {(string.IsNullOrEmpty(Theme) ? "random" : Theme)}, Max players: {MaxPlayers}, Public: {IsPublic}, Time limit: {TimeLimitSeconds}s";
+            => $"Words: {WordCount}, Theme: {(string.IsNullOrEmpty(Theme) ? "random" : Theme)}, Longest word: {(MaxWordLength > 0 ? MaxWordLength.ToString() : "no cap")}, Max players: {MaxPlayers}, Public: {IsPublic}, Time limit: {TimeLimitSeconds}s";
     }
 
     public class GameStartItem
