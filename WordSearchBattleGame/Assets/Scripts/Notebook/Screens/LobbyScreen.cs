@@ -11,8 +11,9 @@ using WordSearchBattleShared.Models;
 using Color = UnityEngine.Color;
 
 //The lobby (board NotebookLobby), in the Room Setup canvas state: the room code, the room settings (theme, word count,
-//player limit, time limit, listed or not), who is in the room, and the six markers. The settings are the server's:
-//only the host can change them, and a change shows once the server sends it back. Only the host starts the round.
+//player limit, longest word, time limit, listed or not), who is in the room, and the six markers. The settings are
+//the server's: only the host can change them, and a change shows once the server sends it back. Only the host starts
+//the round; the others say "I'm ready!", which everyone sees next to their name.
 public class LobbyScreen : MonoBehaviour
 {
     //Seats shown before the server says how many the room has.
@@ -40,6 +41,7 @@ public class LobbyScreen : MonoBehaviour
     //Shows a word count that is not one of the circled choices (e.g. 2 in a DEBUG server's new room).
     private (RectTransform cell, TextMeshProUGUI text, Image circle) _otherCount;
     private Stepper _maxPlayers;
+    private Stepper _maxWordLength;
     private Stepper _timeLimit;
     private NbCheckbox _listed;
     private NbCheckbox _tieBreaker;
@@ -66,6 +68,7 @@ public class LobbyScreen : MonoBehaviour
     //A label with "-" and "+" either side of a value. The buttons are hidden for players who are not the host.
     private class Stepper
     {
+        public TextMeshProUGUI Label;
         public TextMeshProUGUI Value;
         public NbButton Minus;
         public NbButton Plus;
@@ -119,8 +122,9 @@ public class LobbyScreen : MonoBehaviour
 
     private void Update()
     {
-        //The start button rests a moment after a click, so a double click does not start two rounds.
-        var ready = IsHost && Time.unscaledTime >= _readyAgainAt;
+        //The button rests a moment after a click, so a double click does not start two rounds (or undo "I'm ready!").
+        //The host's starts the round; everyone else's says they are ready.
+        var ready = Time.unscaledTime >= _readyAgainAt;
         if (_ready.Interactable != ready)
             _ready.Interactable = ready;
     }
@@ -218,26 +222,30 @@ public class LobbyScreen : MonoBehaviour
         }
         _otherCount = CountCell(page, "", x);
 
-        _maxPlayers = BuildStepper(page, "Players", 460f,
+        _maxPlayers = BuildStepper(page, "Players", 458f,
             () => ChangeSettings((ref RoomSettingsItem s) => s.MaxPlayers--),
             () => ChangeSettings((ref RoomSettingsItem s) => s.MaxPlayers++));
-        _timeLimit = BuildStepper(page, "Time limit", 506f,
+        //The most letters a word may have. Its range follows the theme and word count; the top is no cap ("Any").
+        _maxWordLength = BuildStepper(page, "Longest word", 502f,
+            () => ChangeSettings((ref RoomSettingsItem s) => s.MaxWordLength = StepMaxWordLength(s, -1)),
+            () => ChangeSettings((ref RoomSettingsItem s) => s.MaxWordLength = StepMaxWordLength(s, +1)));
+        _timeLimit = BuildStepper(page, "Time limit", 546f,
             () => ChangeSettings((ref RoomSettingsItem s) => s.TimeLimitSeconds = StepTimeLimit(s, -1)),
             () => ChangeSettings((ref RoomSettingsItem s) => s.TimeLimitSeconds = StepTimeLimit(s, +1)));
 
         _listed = NbUI.Checkbox(page, "List in open rooms", 22f, 21f, "Listed");
-        _listed.Rect().Place(SettingsLeft, 554f, SettingsWidth, 36f);
+        _listed.Rect().Place(SettingsLeft, 590f, SettingsWidth, 36f);
         _listed.Toggle.onValueChanged.RemoveAllListeners();
         _listed.Toggle.onValueChanged.AddListener(on => ChangeSettings((ref RoomSettingsItem s) => s.IsPublic = on));
 
         //A tied round goes to one more hidden word, which only the tied players may find.
         _tieBreaker = NbUI.Checkbox(page, "Tie breaker", 22f, 21f, "TieBreaker");
-        _tieBreaker.Rect().Place(SettingsLeft, 592f, SettingsWidth, 36f);
+        _tieBreaker.Rect().Place(SettingsLeft, 628f, SettingsWidth, 36f);
         _tieBreaker.Toggle.onValueChanged.RemoveAllListeners();
         _tieBreaker.Toggle.onValueChanged.AddListener(on => ChangeSettings((ref RoomSettingsItem s) => s.TieBreaker = on));
 
         _hostNote = NbUI.Text(page, "", NbFont.Hand, 19f, Tok.Muted, TextAlignmentOptions.MidlineLeft, "HostNote");
-        _hostNote.rectTransform.Place(SettingsLeft, 636f, SettingsWidth, 30f);
+        _hostNote.rectTransform.Place(SettingsLeft, 668f, SettingsWidth, 30f);
     }
 
     //A number with a pen circle around it when chosen.
@@ -261,11 +269,13 @@ public class LobbyScreen : MonoBehaviour
 
     private static Stepper BuildStepper(RectTransform page, string label, float y, Action minus, Action plus)
     {
-        NbUI.Text(page, label, NbFont.HandBold, 24f, Tok.Ink, TextAlignmentOptions.MidlineLeft, label + "Label")
-            .rectTransform.Place(SettingsLeft, y, 130f, 38f);
+        var labelText = NbUI.Text(page, label, NbFont.HandBold, 24f, Tok.Ink, TextAlignmentOptions.MidlineLeft, label + "Label")
+            .ShrinkToFit(18f);
+        labelText.rectTransform.Place(SettingsLeft, y, 136f, 38f);
 
         var stepper = new Stepper
         {
+            Label = labelText,
             Minus = NbUI.Button(page, "-", NbButtonStyle.Secondary, 24f, radius: 8f, shadow: Vector2.zero, name: label + "Minus").OnClick(minus),
             Value = NbUI.Text(page, "", NbFont.MonoBold, 22f, Tok.Ink, TextAlignmentOptions.Center, label + "Value"),
             Plus = NbUI.Button(page, "+", NbButtonStyle.Secondary, 24f, radius: 8f, shadow: Vector2.zero, name: label + "Plus").OnClick(plus),
@@ -284,6 +294,19 @@ public class LobbyScreen : MonoBehaviour
 
         var index = options.IndexOf(settings.TimeLimitSeconds);
         return options[Mathf.Clamp(index + step, 0, options.Count - 1)];
+    }
+
+    //0 is no cap, shown as the top of the range: one step down from it is a cap one letter under the theme's longest
+    //word, and a step up to the top is no cap again. The server raises a cap that leaves too few words.
+    private static int StepMaxWordLength(RoomSettingsItem settings, int step)
+    {
+        var max = settings.MaxMaxWordLength;
+        if (max <= 0)
+            return settings.MaxWordLength;
+
+        var current = settings.MaxWordLength <= 0 ? max : settings.MaxWordLength;
+        var next = Mathf.Clamp(current + step, Mathf.Min(settings.MinMaxWordLength, max), max);
+        return next >= max ? 0 : next;
     }
 
     private static string TimeLimitText(int seconds)
@@ -342,6 +365,13 @@ public class LobbyScreen : MonoBehaviour
         RefreshStepper(_maxPlayers, known ? settings.MaxPlayers.ToString() : "-", canEdit,
                        known && settings.MaxPlayers > settings.MinMaxPlayers, known && settings.MaxPlayers < settings.MaxMaxPlayers);
 
+        //Servers without the setting send no range: the row is hidden.
+        var hasWordLength = known && settings.MaxMaxWordLength > 0;
+        RefreshStepper(_maxWordLength, settings.MaxWordLength > 0 ? settings.MaxWordLength.ToString() : "Any", canEdit,
+                       hasWordLength && (settings.MaxWordLength <= 0 ? settings.MinMaxWordLength < settings.MaxMaxWordLength : settings.MaxWordLength > settings.MinMaxWordLength),
+                       hasWordLength && settings.MaxWordLength > 0);
+        SetStepperShown(_maxWordLength, hasWordLength, canEdit);
+
         var options = settings.TimeLimitOptions ?? new List<int>();
         var limitIndex = options.IndexOf(settings.TimeLimitSeconds);
         RefreshStepper(_timeLimit, known ? TimeLimitText(settings.TimeLimitSeconds) : "-", canEdit,
@@ -362,6 +392,14 @@ public class LobbyScreen : MonoBehaviour
         stepper.Plus.gameObject.SetActive(canEdit);
         stepper.Minus.Interactable = canGoDown;
         stepper.Plus.Interactable = canGoUp;
+    }
+
+    private static void SetStepperShown(Stepper stepper, bool shown, bool canEdit)
+    {
+        stepper.Label.gameObject.SetActive(shown);
+        stepper.Value.gameObject.SetActive(shown);
+        stepper.Minus.gameObject.SetActive(shown && canEdit);
+        stepper.Plus.gameObject.SetActive(shown && canEdit);
     }
 
     //---- middle: the players ----
@@ -450,7 +488,10 @@ public class LobbyScreen : MonoBehaviour
                 tags.Add("host");
             row.Name.text = tags.Count == 0 ? player.PlayerName : $"{player.PlayerName} ({string.Join(", ", tags)})";
             row.Name.GetComponent<ThemedGraphic>().Token = player.Disconnected ? Tok.Faint : Tok.Ink;
-            row.Status.text = player.Disconnected ? "away…" : string.Empty;
+            //The host starts the round, so they have no ready mark.
+            var ready = player.IsReady && player.PlayerId != hostId;
+            row.Status.text = player.Disconnected ? "away…" : ready ? "ready!" : string.Empty;
+            row.Status.GetComponent<ThemedGraphic>().Token = ready && !player.Disconnected ? Tok.Ok : Tok.Muted;
         }
 
         RefreshMarkers(players, selfId);
@@ -509,13 +550,22 @@ public class LobbyScreen : MonoBehaviour
         }
     }
 
-    //The host starts the round for everyone; the others wait for them.
+    //The host starts the round for everyone, whether or not all are ready, and sees how many are. The others say
+    //they are ready, and can take it back.
     private void RefreshReady()
     {
         if (_ready == null)
             return;
 
-        _ready.Label.text = IsHost ? "Start the round" : "Waiting for the host…";
+        if (IsHost)
+        {
+            var (ready, others) = _data.ReadyCount();
+            _ready.Label.text = others == 0 ? "Start the round"
+                              : ready == others ? "Start · all ready!"
+                              : $"Start · {ready} of {others} ready";
+        }
+        else
+            _ready.Label.text = _data.IsPlayerReady(_client.PlayerDetails.PlayerId) ? "Ready! (tap to undo)" : "I'm ready!";
     }
 
     private void PickMarker(KnownColor color)
@@ -530,7 +580,13 @@ public class LobbyScreen : MonoBehaviour
     private void Ready()
     {
         if (!IsHost)
+        {
+            //Shows once the server sends our ready state back.
+            _readyAgainAt = Time.unscaledTime + 0.4f;
+            _ready.Interactable = false;
+            _client.SendReady(!_data.IsPlayerReady(_client.PlayerDetails.PlayerId));
             return;
+        }
 
         _readyAgainAt = Time.unscaledTime + 2f;
         _ready.Interactable = false;

@@ -22,6 +22,7 @@ CREATE TABLE IF NOT EXISTS "gameData"."GameSessions" (
     "IsPublic"              boolean NOT NULL DEFAULT true,
     "MaxPlayers"            integer NOT NULL DEFAULT 6,
     "WordCount"             integer NOT NULL DEFAULT 10,
+    "MaxWordLength"         integer NOT NULL DEFAULT 0,
     "Theme"                 text    NOT NULL DEFAULT '',
     "TimeLimitSeconds"      integer NOT NULL DEFAULT 0,
     "TieBreaker"            boolean NOT NULL DEFAULT false

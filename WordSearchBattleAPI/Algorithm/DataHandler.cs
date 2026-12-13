@@ -22,12 +22,17 @@ namespace WordSearchBattleAPI.Algorithm
         /*==========================================*
         *  1. Handle get, modify, return word list  *
         *===========================================*/
-        public static string[] HandleListLoad(string nameList, int sizeList)
+        //Only words of at most maxWordLength letters are picked (the room's longest word setting, issue #36).
+        public static string[] HandleListLoad(string nameList, int sizeList, int maxWordLength = int.MaxValue)
         {
             string wordsString = LoadListWords(nameList);
             string wordsStringSanitised = SanitiseWords(wordsString);
             string[] wordsSeperated = SeperateWords(wordsStringSanitised);
-            string[] wordsSelected = SetSizeList(wordsSeperated, sizeList);
+            string[] wordsShortEnough = wordsSeperated.Where(x => x.Length <= maxWordLength).ToArray();
+            //RoomSettingsRules.ForRound never asks for a cap no word fits; this only keeps a round from having no words.
+            if (wordsShortEnough.Length == 0)
+                wordsShortEnough = wordsSeperated;
+            string[] wordsSelected = SetSizeList(wordsShortEnough, sizeList);
             string[] words = Helper.CapitaliseWordsAll(wordsSelected);
 
             return words;
@@ -49,6 +54,12 @@ namespace WordSearchBattleAPI.Algorithm
         //Every different word a theme has, capitalised as a round's words are. Empty for an unknown theme.
         public static List<string> GetThemeWords(string theme)
             => [.. Helper.CapitaliseWordsAll(SeperateWords(SanitiseWords(LoadListWords(theme)))).Distinct()];
+        private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, int[]> distinctWordLengths = new();
+
+        //The letters in each of a theme's different words, shortest first (one entry per word, so the same length
+        //repeats). Empty for an unknown theme. A copy, so callers cannot change the cached one.
+        public static int[] GetWordLengths(string theme)
+            => [.. distinctWordLengths.GetOrAdd(theme, name => [.. SeperateWords(SanitiseWords(LoadListWords(name))).Distinct().Select(x => x.Length).Order()])];
 
         private static List<string> ReadThemeList()
         {

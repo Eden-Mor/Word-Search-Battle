@@ -28,6 +28,8 @@ namespace WordSearchBattleAPI.Models
         public int WordCount { get; set; } = RoomSettingsRules.DefaultWordCount;
         //A theme from DataWords.xml, or empty for a random theme each round.
         public string Theme { get; set; } = string.Empty;
+        //The most letters a round's words may have; 0 means no cap (see RoomSettingsRules).
+        public int MaxWordLength { get; set; }
         //0 means no time limit.
         public int TimeLimitSeconds { get; set; }
         //A round that ends in a tie goes to a tie breaker (see TieBreakerRules) instead of straight to the results.

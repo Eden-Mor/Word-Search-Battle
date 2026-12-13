@@ -28,6 +28,8 @@ namespace WordSearchBattleShared.Models
         public int WordCount;
         //A theme from ThemeOptions (e.g. FantasyCreatures), or empty for a random theme each round.
         public string Theme;
+        //The most letters a round's words may have; 0 means no cap. 0 from servers without it.
+        public int MaxWordLength;
         public int MaxPlayers;
         public bool IsPublic;
         //0 means no time limit.
@@ -41,6 +43,10 @@ namespace WordSearchBattleShared.Models
         public int MinWordCount;
         //Already capped at the words the chosen theme has.
         public int MaxWordCount;
+        //The range of MaxWordLength: the shortest cap that leaves WordCount words, and the theme's longest word (a
+        //cap there is no cap). Both 0 from servers without the setting.
+        public int MinMaxWordLength;
+        public int MaxMaxWordLength;
         //Never below the seats taken now.
         public int MinMaxPlayers;
         public int MaxMaxPlayers;
@@ -57,8 +63,10 @@ namespace WordSearchBattleShared.Models
         public List<WordItem> FoundWords;
         //The round's theme (e.g. FantasyCreatures). Empty from servers that do not send it.
         public string Theme;
-        //Seconds left in the round; 0 when it has no time limit.
+        //Seconds of play left in the round, counted from when play begins; 0 when it has no time limit.
         public int SecondsRemaining;
+        //How long until play begins (the 3-2-1 before the board unlocks); 0 once it has, or from servers without one.
+        public int StartsInMilliseconds;
     }
 
     [Serializable]
@@ -97,6 +105,8 @@ namespace WordSearchBattleShared.Models
         public string RoomCode;
         //True while the player lost their connection and may still rejoin.
         public bool Disconnected;
+        //The player said they are ready for the next round. Never set for the host; false from older servers.
+        public bool IsReady;
     }
 
     //Our own details, sent on join and rejoin. The token lets us take our seat back after the connection drops.
@@ -116,6 +126,14 @@ namespace WordSearchBattleShared.Models
     {
         public int PlayerId;
         public bool Disconnected;
+    }
+
+    //PlayerReady messages: we say whether we are ready (PlayerId is not read); the server says a player's ready state.
+    [Serializable]
+    public struct PlayerReadyItem
+    {
+        public int PlayerId;
+        public bool IsReady;
     }
 
     [Serializable]
@@ -211,7 +229,11 @@ namespace WordSearchBattleShared.Models
         PlayerConnection = 11,
         //Both ways: the host asks for room settings; the server sends the settings as they now are.
         RoomSettings = 12,
+        //Both ways: we say whether we are ready; the server says a player's ready state.
+        PlayerReady = 13,
+        //Both ways, no data: the host takes the room from the results back to the lobby; the server sends everyone there.
+        BackToLobby = 14,
         //From the server: a tie breaker started.
-        TieBreaker = 13
+        TieBreaker = 15
     }
 }

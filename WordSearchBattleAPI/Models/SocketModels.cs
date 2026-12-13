@@ -33,6 +33,8 @@ namespace WordSearchBattleAPI.Models
         public int WordCount { get; set; }
         //A theme from ThemeOptions, or empty for a random theme each round.
         public string Theme { get; set; } = string.Empty;
+        //The most letters a round's words may have. 0 means no cap, which older clients get by not sending it.
+        public int MaxWordLength { get; set; }
         public int MaxPlayers { get; set; }
         public bool IsPublic { get; set; }
         //0 means no time limit.
@@ -46,13 +48,17 @@ namespace WordSearchBattleAPI.Models
         public int MinWordCount { get; set; }
         //Already capped at the number of words the chosen theme has.
         public int MaxWordCount { get; set; }
+        //The range of MaxWordLength: from the shortest cap that still leaves WordCount words to the theme's longest
+        //word (a cap there is no cap, sent as 0). Both 0 when there is nothing to choose.
+        public int MinMaxWordLength { get; set; }
+        public int MaxMaxWordLength { get; set; }
         //Never below the seats taken now.
         public int MinMaxPlayers { get; set; }
         public int MaxMaxPlayers { get; set; }
         public List<int> TimeLimitOptions { get; set; } = [];
 
         public override string ToString()
-            => $"Words: {WordCount}, Theme: {(string.IsNullOrEmpty(Theme) ? "random" : Theme)}, Max players: {MaxPlayers}, Public: {IsPublic}, Time limit: {TimeLimitSeconds}s, Tie breaker: {(TieBreaker ? "on" : "off")}";
+            => $"Words: {WordCount}, Theme: {(string.IsNullOrEmpty(Theme) ? "random" : Theme)}, Longest word: {(MaxWordLength > 0 ? MaxWordLength.ToString() : "no cap")}, Max players: {MaxPlayers}, Public: {IsPublic}, Time limit: {TimeLimitSeconds}s, Tie breaker: {(TieBreaker ? "on" : "off")}";
     }
 
     public class GameStartItem
@@ -64,8 +70,11 @@ namespace WordSearchBattleAPI.Models
         public List<WordItem> FoundWords { get; set; } = [];
         //The round's theme, as in DataWords.xml (e.g. FantasyCreatures), for the players' headers.
         public string? Theme { get; set; }
-        //Seconds left in the round, or 0 when the round has no time limit.
+        //Seconds of play left in the round, counted from when play begins, or 0 when the round has no time limit.
         public int SecondsRemaining { get; set; }
+        //How long until play begins: the board stays locked under a 3-2-1 until then. 0 once play has begun.
+        //Older clients ignore it and show the board at once; the server ignores their finds until play begins.
+        public int StartsInMilliseconds { get; set; }
     }
 
     public class GameEndingItem
@@ -137,6 +146,9 @@ namespace WordSearchBattleAPI.Models
         public string RoomCode { get; set; } = string.Empty;
         //True while the player's socket is gone but their seat is kept for them to rejoin.
         public bool Disconnected { get; set; }
+        //The player said they are ready for the next round. Never set for the host, and cleared when a round starts,
+        //when the player rejoins and when they become the host.
+        public bool IsReady { get; set; }
 
         public override string ToString()
         {
@@ -160,6 +172,14 @@ namespace WordSearchBattleAPI.Models
     {
         public int PlayerId { get; set; }
         public bool Disconnected { get; set; }
+    }
+
+    //Both ways (SocketDataType.PlayerReady): a player who is not the host says whether they are ready (PlayerId is
+    //ignored then); the server tells everyone a player's ready state, or only the sender when it did not take the request.
+    public class PlayerReadyItem
+    {
+        public int PlayerId { get; set; }
+        public bool IsReady { get; set; }
     }
 
     public class PlayerListItem
@@ -212,7 +232,12 @@ namespace WordSearchBattleAPI.Models
         PlayerConnection = 11,
         //Both ways: the host asks for room settings (RoomSettingsItem); the server sends everyone the settings as they now are.
         RoomSettings = 12,
+        //Both ways (PlayerReadyItem): a player says whether they are ready; the server tells everyone.
+        PlayerReady = 13,
+        //Both ways, no data: the host takes the room from the results back to the lobby; the server tells everyone,
+        //and tells a player who rejoins while the room is in the lobby.
+        BackToLobby = 14,
         //Server to client: a tie breaker started (TieBreakerItem). Older clients ignore it and wait for the results.
-        TieBreaker = 13,
+        TieBreaker = 15,
     }
 }
