@@ -81,6 +81,27 @@ namespace Assets.Scripts.Board
             HideSelection();
         }
 
+        //Shows the letters of _letterGrid again on the cells already made (the tie breaker's new board), keeping
+        //which letters are under a found word.
+        public void RefreshLetters()
+        {
+            if (grid == null || _gameData._letterGrid == null)
+                return;
+
+            var letterColumns = _gameData._letterGrid.GetLength(0);
+            var letterRows = _gameData._letterGrid.GetLength(1);
+            for (int y = 0; y < rows; y++)
+            {
+                for (int x = 0; x < columns; x++)
+                {
+                    if (x >= letterColumns || y >= letterRows || grid[x, y] == null)
+                        continue;
+
+                    grid[x, y].GetComponent<TextMeshProUGUI>().text = _gameData._letterGrid[x, y].ToString();
+                }
+            }
+        }
+
         public GameObject GetCellAtPosition(IPosition position)
             => GetComponent<RectTransform>().GetChild(position.Y * rows + position.X).gameObject;
 

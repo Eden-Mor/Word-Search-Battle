@@ -44,6 +44,7 @@ public class LobbyScreen : MonoBehaviour
     private Stepper _maxWordLength;
     private Stepper _timeLimit;
     private NbCheckbox _listed;
+    private NbCheckbox _tieBreaker;
     private TextMeshProUGUI _hostNote;
 
     private TextMeshProUGUI _playersCount;
@@ -237,8 +238,14 @@ public class LobbyScreen : MonoBehaviour
         _listed.Toggle.onValueChanged.RemoveAllListeners();
         _listed.Toggle.onValueChanged.AddListener(on => ChangeSettings((ref RoomSettingsItem s) => s.IsPublic = on));
 
+        //A tied round goes to one more hidden word, which only the tied players may find.
+        _tieBreaker = NbUI.Checkbox(page, "Tie breaker", 22f, 21f, "TieBreaker");
+        _tieBreaker.Rect().Place(SettingsLeft, 628f, SettingsWidth, 36f);
+        _tieBreaker.Toggle.onValueChanged.RemoveAllListeners();
+        _tieBreaker.Toggle.onValueChanged.AddListener(on => ChangeSettings((ref RoomSettingsItem s) => s.TieBreaker = on));
+
         _hostNote = NbUI.Text(page, "", NbFont.Hand, 19f, Tok.Muted, TextAlignmentOptions.MidlineLeft, "HostNote");
-        _hostNote.rectTransform.Place(SettingsLeft, 634f, SettingsWidth, 30f);
+        _hostNote.rectTransform.Place(SettingsLeft, 668f, SettingsWidth, 30f);
     }
 
     //A number with a pen circle around it when chosen.
@@ -372,6 +379,8 @@ public class LobbyScreen : MonoBehaviour
 
         _listed.IsOn = known && settings.IsPublic;
         _listed.Toggle.interactable = canEdit;
+        _tieBreaker.IsOn = known && settings.TieBreaker;
+        _tieBreaker.Toggle.interactable = canEdit;
 
         _hostNote.text = !known ? string.Empty : IsHost ? "You're the host: you pick the settings." : "Only the host can change these.";
     }

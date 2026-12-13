@@ -173,6 +173,7 @@ docker --context docker-serverbox compose -f deploy/compose.yaml exec db psql -U
 |---|---|---|
 | `001-room-list.sql` | #22, room list from the database | `MaxPlayers` on `GameSessions`; `PlayerGameSessions` rebuilt with its own key and `PlayerName` (it only holds live rooms, so nothing is lost) |
 | `002-room-settings.sql` | #19, room settings chosen by the host | `WordCount` (default 10), `Theme` (default `''`, a random theme each round) and `TimeLimitSeconds` (default 0, no limit) on `GameSessions` |
+| `003-tie-breaker.sql` | #37, tie breaker mode | `TieBreaker` (default `false`, off) on `GameSessions` |
 | `004-longest-word.sql` | #36, longest word chosen by the host | `MaxWordLength` (default 0, no cap) on `GameSessions` |
 
 `001-room-list.sql` is:

@@ -56,7 +56,8 @@ namespace Assets.Scripts.GameData
         public List<FoundWord> FoundWords { get; } = new();
 
         //How many of the round's words have been found at least once.
-        public int FoundWordCount => FoundWords.Select(x => x.Word).Distinct().Count();
+        //The tie breaker's word is not on the list, so it is not counted.
+        public int FoundWordCount => FoundWords.Select(x => x.Word).Where(x => _wordList != null && _wordList.Contains(x)).Distinct().Count();
 
         //When the round runs out of time (Time.unscaledTime), or -1 when it has no time limit.
         public float RoundEndsAt { get; private set; } = -1f;
@@ -80,6 +81,16 @@ namespace Assets.Scripts.GameData
 
         //A new board arrived: the word list, letters and theme are set and FoundWords is empty.
         public event Action RoundStarted;
+
+        //The round ended in a tie and went to a tie breaker: TieBreaker says who is in it and how long the hidden word
+        //is, and the board has new letters. Cleared when a round starts.
+        public bool InTieBreaker { get; private set; }
+        public TieBreakerItem TieBreaker { get; private set; }
+        public event Action TieBreakerStarted;
+
+        //Whether this player may find the tie breaker's word.
+        public bool IsInTieBreaker(int playerId)
+            => InTieBreaker && TieBreaker.PlayerIds != null && TieBreaker.PlayerIds.Contains(playerId);
         public event Action<FoundWord> WordFound;
 
         public void ServerListChanged(bool resultOk, List<PublicGameInfo> serverRes)
@@ -215,7 +226,19 @@ namespace Assets.Scripts.GameData
             RoundStartsAt = Time.unscaledTime + Mathf.Max(0, startsInMilliseconds) / 1000f;
             RoundEndsAt = secondsRemaining > 0 ? RoundStartsAt + secondsRemaining : -1f;
             FoundWords.Clear();
+            InTieBreaker = false;
+            TieBreaker = default;
             RoundStarted?.Invoke();
+        }
+
+        //letterGrid: the tie breaker's board, the same size as the round's.
+        public void StartTieBreaker(TieBreakerItem tieBreaker, char[,] letterGrid)
+        {
+            _letterGrid = letterGrid;
+            TieBreaker = tieBreaker;
+            InTieBreaker = true;
+            RoundEndsAt = tieBreaker.SecondsRemaining > 0 ? Time.unscaledTime + tieBreaker.SecondsRemaining : -1f;
+            TieBreakerStarted?.Invoke();
         }
 
         //False when this find was already known: the server may repeat one (e.g. after a rejoin).

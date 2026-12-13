@@ -13,6 +13,7 @@ using WordSearchBattleShared.Models;
 //Also the 3-2-1 before results (board NotebookStates): a circled number over the dimmed board, and the time left
 //when the host set a time limit. The same circle counts 3-2-1-Go when a round is dealt, over a blank board: the
 //letters appear and unlock as Go comes down, just after the server starts taking words, so nobody gets a head start.
+//In a tie breaker the word list makes way for a card that says who is tied and how long the hidden word is.
 public class BattleScreen : MonoBehaviour
 {
     public static BattleScreen Instance { get; private set; }
@@ -111,6 +112,7 @@ public class BattleScreen : MonoBehaviour
         screen.BuildLastWord(page);
 
         data.RoundStarted += screen.OnRoundStarted;
+        data.TieBreakerStarted += screen.OnRoundStarted;
         data.WordFound += _ => screen.Refresh();
         data.OnPlayerListChanged.AddListener((_, _) => screen.Refresh());
         data.RoomCodeChanged.AddListener(_ => screen.Refresh());
@@ -141,6 +143,7 @@ public class BattleScreen : MonoBehaviour
         _countdownNumber.text = left.ToString();
     }
 
+    //Also when a tie breaker starts: it has its own board and time.
     private void OnRoundStarted()
     {
         HideCountdown();
@@ -227,7 +230,9 @@ public class BattleScreen : MonoBehaviour
         _startCountdown = false;
         _countdownGroup.blocksRaycasts = true;
         _countdownNumber.fontSize = NumberSize;
-        _countdownMessage.text = timeUp ? "Time's up! Results in…" : "Last word found! Results in…";
+        _countdownMessage.text = timeUp ? "Time's up! Results in…"
+                               : _data.InTieBreaker ? "Tie broken! Results in…"
+                               : "Last word found! Results in…";
         _countdownEnd = Time.unscaledTime + Mathf.Max(1, seconds);
         _countdownNumber.text = Mathf.Max(1, seconds).ToString();
         if (!timeUp)
@@ -280,9 +285,14 @@ public class BattleScreen : MonoBehaviour
             return;
 
         var last = found[found.Count - 1];
+        //A tie breaker that ends because the other tied players left has no word to show.
+        if (_data.InTieBreaker && _data._wordList != null && _data._wordList.Contains(last.Word))
+            return;
+
+        var what = _data.InTieBreaker ? "the tie breaker" : "the last word";
         _lastWordNote.text = string.IsNullOrEmpty(last.PlayerName)
-            ? $"{last.Word} was the last word!"
-            : $"{last.PlayerName} found the last word: {last.Word}!";
+            ? $"{last.Word} was {what}!"
+            : $"{last.PlayerName} found {what}: {last.Word}!";
         _lastWordNote.gameObject.SetActive(true);
     }
 
@@ -376,11 +386,21 @@ public class BattleScreen : MonoBehaviour
 
         _title.text = string.IsNullOrEmpty(_data.RoundTheme) ? "Find the words" : RoundThemes.Display(_data.RoundTheme);
         var room = string.IsNullOrEmpty(_data._roomCode) ? string.Empty : $" · room {_data._roomCode}";
-        _progress.text = $"{_data.FoundWordCount} of {words.Count} found{room}";
+        _progress.text = _data.InTieBreaker ? $"Tie breaker{room}" : $"{_data.FoundWordCount} of {words.Count} found{room}";
 
         var players = _data._playerList ?? new List<PlayerInfo>();
-        var wordRows = Mathf.Max(1, Mathf.CeilToInt(words.Count / 2f));
         var tallyRows = TallyRows(players.Count);
+
+        //In a tie breaker its card takes the list's place, and the tally is drawn smaller if it does not fit under it.
+        if (_data.InTieBreaker)
+        {
+            var cardBottom = BuildTieBreaker(words, found);
+            var tieTally = cardBottom + FullTally.Gap + FullTally.Height(tallyRows) <= PageBottom ? FullTally : SmallTally;
+            BuildTally(cardBottom + tieTally.Gap, found, players, tieTally);
+            return;
+        }
+
+        var wordRows = Mathf.Max(1, Mathf.CeilToInt(words.Count / 2f));
 
         //The words get what the tally leaves; if that is cramped, the tally is drawn smaller.
         var space = PageBottom - ListTop - ListPadTop - ListPadBottom;
@@ -465,6 +485,62 @@ public class BattleScreen : MonoBehaviour
         return ListTop + height;
     }
 
+    //In place of the word list while the tie breaker is on: who is tied, a blank for each letter of the hidden word
+    //(the word itself once it is found), and who may find it.
+    private float BuildTieBreaker(List<string> words, List<FoundWord> found)
+    {
+        foreach (Transform child in _words)
+            Destroy(child.gameObject);
+
+        const float height = 236f, width = RightWidth - 44f;
+        _wordCard.Place(Right, 132f, RightWidth, height);
+
+        var tie = _data.TieBreaker;
+        var selfId = _client.PlayerDetails.PlayerId;
+        var selfIn = _data.IsInTieBreaker(selfId);
+        //"You" first, then the others.
+        var ids = tie.PlayerIds ?? new List<int>();
+        var names = tie.PlayerNames ?? new List<string>();
+        var shown = new List<string>();
+        if (selfIn)
+            shown.Add("You");
+        for (var i = 0; i < ids.Count && i < names.Count; i++)
+            if (ids[i] != selfId)
+                shown.Add(names[i]);
+
+        //The tie breaker's word is the one find that is not on the list.
+        var finder = found.FirstOrDefault(x => !words.Contains(x.Word));
+        var isFound = !string.IsNullOrEmpty(finder.Word);
+
+        NbUI.Text(_words, "Tie breaker!", NbFont.HandBold, 34f, Tok.Pen, TextAlignmentOptions.TopLeft, "Heading")
+            .rectTransform.Place(22f, 14f, width, 42f);
+        NbUI.Text(_words, $"{JoinNames(shown)} {(shown.Count == 1 && !selfIn ? "is" : "are")} tied.", NbFont.Hand, 22f, Tok.Ink,
+                  TextAlignmentOptions.TopLeft, "Who")
+            .ShrinkToFit(15f).rectTransform.Place(22f, 58f, width, 30f);
+
+        var letters = isFound ? finder.Word : string.Join(" ", Enumerable.Repeat("_", Mathf.Max(1, tie.WordLength)));
+        var word = NbUI.Text(_words, letters, NbFont.MonoBold, 28f, isFound ? Tok.Pen : Tok.Ink, TextAlignmentOptions.MidlineLeft, "Word");
+        word.characterSpacing = 6.5f;
+        word.ShrinkToFit(16f).rectTransform.Place(22f, 94f, width, 44f);
+
+        var hint = NbUI.Text(_words, $"One more word, {tie.WordLength} letters, is hidden on the board. It's not on the list.",
+                             NbFont.Hand, 19f, Tok.Muted, TextAlignmentOptions.TopLeft, "Hint");
+        hint.enableWordWrapping = true;
+        hint.ShrinkToFit(14f).rectTransform.Place(22f, 142f, width, 50f);
+
+        var next = isFound ? $"{(finder.PlayerId == selfId ? "You" : finder.PlayerName)} found it first!"
+                 : selfIn ? "Find it first to win!"
+                 : $"Only {JoinNames(shown)} can find it.";
+        NbUI.Text(_words, next, NbFont.HandBold, 22f, selfIn || isFound ? Tok.Pen : Tok.Ink, TextAlignmentOptions.TopLeft, "Next")
+            .ShrinkToFit(15f).rectTransform.Place(22f, 196f, width, 30f);
+
+        return 132f + height;
+    }
+
+    private static string JoinNames(List<string> names)
+        => names.Count <= 1
+            ? names.FirstOrDefault() ?? string.Empty
+            : string.Join(", ", names.Take(names.Count - 1)) + " and " + names[names.Count - 1];
     //The finders over a word: a dash of their marker and their name, side by side. Names are cut short (with …)
     //only when they do not all fit the column, the longest first.
     private static void BuildFinders(RectTransform entry, List<FoundWord> finders, float nameLine, float nameSize)

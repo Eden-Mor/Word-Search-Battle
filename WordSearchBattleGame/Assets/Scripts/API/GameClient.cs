@@ -46,6 +46,7 @@ namespace WordSearchBattleShared.API
         public Action<GameEndingItem> OnGameEnding;
         public Action<EndData> OnGameComplete;
         public Action<RoomSettingsItem> OnRoomSettings;
+        public Action<TieBreakerItem> OnTieBreaker;
         public Action<PlayerReadyItem> OnPlayerReady;
         //The host took the room back to the lobby (or we rejoined a room that is in the lobby).
         public Action OnBackToLobby;
@@ -484,6 +485,7 @@ namespace WordSearchBattleShared.API
                 MaxPlayers = settings.MaxPlayers,
                 IsPublic = settings.IsPublic,
                 TimeLimitSeconds = settings.TimeLimitSeconds,
+                TieBreaker = settings.TieBreaker,
             };
 
             SessionData sessionData = new()
@@ -570,6 +572,10 @@ namespace WordSearchBattleShared.API
 
                 case SocketDataType.RoomSettings:
                     OnRoomSettings?.Invoke(JsonUtility.FromJson<RoomSettingsItem>(message.Data));
+                    break;
+
+                case SocketDataType.TieBreaker:
+                    OnTieBreaker?.Invoke(JsonUtility.FromJson<TieBreakerItem>(message.Data));
                     break;
 
                 case SocketDataType.PlayerReady:

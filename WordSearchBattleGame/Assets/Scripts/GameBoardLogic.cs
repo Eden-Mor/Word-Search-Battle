@@ -60,6 +60,7 @@ public class GameBoardLogic
         _gameClient.OnColorPicked = ColorPicked;
         _gameClient.OnGameEnding = item => { if (IsShowingBoard()) _gameView.GameEnding(item.SecondsRemaining, item.TimeUp); };
         _gameClient.OnRoomSettings = _gameDataObject.SetRoomSettings;
+        _gameClient.OnTieBreaker = item => { if (IsShowingBoard()) StartTieBreaker(item); };
         _gameClient.OnGameComplete = result => { if (IsShowingBoard()) GameComplete(result); };
         _gameClient.OnPlayerReady = item => _gameDataObject.SetPlayerReady(item.PlayerId, item.IsReady);
         _gameClient.OnBackToLobby = BackToLobby;
@@ -142,8 +143,39 @@ public class GameBoardLogic
             _gameView.GameLost(result);
     }
 
+    //The tie breaker's board: new letters on the same cells. The found words' strokes stay where they are.
+    private void StartTieBreaker(TieBreakerItem item)
+    {
+        if (string.IsNullOrEmpty(item.LetterGrid))
+            return;
+
+        var letters = GridArrayHelper.ConvertToCharArray(item.LetterGrid, '|');
+        var current = _gameDataObject._letterGrid;
+        //Never happens with this server; a board of another size would need new cells, so it is not played here.
+        if (current == null || letters.GetLength(0) != current.GetLength(0) || letters.GetLength(1) != current.GetLength(1))
+        {
+            Debug.LogWarning("The tie breaker's board is not the size of the round's.");
+            return;
+        }
+
+        _gameDataObject.StartTieBreaker(item, letters);
+        _gridManager.RefreshLetters();
+    }
+
     private void CheckWordResult(WordItem value)
     {
+        //The tie breaker's word is not on our list: a tied player sends any word of its length, and the server checks it.
+        if (_gameDataObject.InTieBreaker)
+        {
+            if (!_gameDataObject.IsInTieBreaker(_gameClient.PlayerDetails.PlayerId) ||
+                string.IsNullOrEmpty(value.Word) || value.Word.Length != _gameDataObject.TieBreaker.WordLength)
+                return;
+
+            value.PlayerId = _gameClient.PlayerDetails.PlayerId;
+            _gameClient.SendWordFound(value);
+            return;
+        }
+
         //The board is locked until the start countdown ends; the server would ignore the word anyway.
         if (_gameDataObject.IsCountingIn || !_gameDataObject._wordList.Contains(value.Word))
             return;
